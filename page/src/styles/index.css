@@ -1,0 +1,99 @@
+:root {
+  color-scheme: light dark;
+
+  --fg: light-dark(#0b0b0f, #fafafa);
+  --muted: light-dark(#55565e, #a3a3a3);
+  --faint: light-dark(#6b6c75, #8a8a8a);
+  --line: light-dark(#e8e8eb, #1f1f1f);
+  --edge: light-dark(#d4d4d8, #333333);
+  --bar: light-dark(#a1a1aa, #525252);
+  --chip: light-dark(#f4f4f5, #141414);
+  --surface: light-dark(#ffffff, #000000);
+
+  --sans:
+    'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+    sans-serif;
+  --mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  font: 14px/20px var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--fg);
+}
+
+h1,
+h2,
+p,
+dl,
+dd,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+button,
+input {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+:focus-visible {
+  outline: 1px solid var(--fg);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--fg);
+  color: var(--surface);
+}
+
+.label {
+  color: var(--faint);
+  font: 11px/16px var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.number {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+}

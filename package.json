@@ -1,0 +1,90 @@
+{
+  "name": "@netifyjs/inspector",
+  "description": "A page that shows every connection of your Netify server, what it sends and what it costs",
+  "version": "2.0.0",
+  "type": "module",
+  "bin": {
+    "netify-inspector": "dist/command/start/index.js"
+  },
+  "exports": {
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "dev": "bun --bun vite",
+    "build": "rm -rf dist && bun --bun tsc -p tsconfig.build.json && bun --bun vite build",
+    "prepublishOnly": "bun run build",
+    "test": "bun test",
+    "typecheck": "bun --bun tsc --noEmit && bun --bun vue-tsc --noEmit -p page",
+    "lint": "bun --bun eslint .",
+    "format": "bun --bun prettier --write .",
+    "check": "bun run typecheck && bun run lint && bun --bun prettier --check . && bun run build && bun test"
+  },
+  "engines": {
+    "bun": ">=1.4.4",
+    "node": ">=22.15.0"
+  },
+  "author": "Sxip",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://netifyjs.dev/production/inspector",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/netifyjs/inspector.git"
+  },
+  "bugs": {
+    "url": "https://github.com/netifyjs/inspector/issues"
+  },
+  "keywords": [
+    "bun",
+    "node",
+    "netify",
+    "inspector",
+    "tcp",
+    "websocket",
+    "udp",
+    "game-server",
+    "devtools"
+  ],
+  "peerDependencies": {
+    "@netifyjs/netify": "^2.0.0",
+    "@netifyjs/protocol": "^2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@netifyjs/protocol": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "@netifyjs/netify": "link:@netifyjs/netify",
+    "@netifyjs/protocol": "link:@netifyjs/protocol",
+    "@stylistic/eslint-plugin": "^6.1.1",
+    "@types/bun": "^1.5.0",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-import-x": "^4.20.4",
+    "eslint-plugin-vue": "^10.14.0",
+    "jiti": "^2.7.0",
+    "lucide-vue-next": "^1.0.0",
+    "pinia": "^4.1.1",
+    "prettier": "^3.10.3",
+    "typescript": "^6",
+    "typescript-eslint": "^8.77.0",
+    "vite": "^8.4.5",
+    "vue": "^3.5.48",
+    "vue-tsc": "^3.4.4"
+  }
+}

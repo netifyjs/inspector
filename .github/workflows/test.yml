@@ -1,0 +1,59 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: inspector
+
+      - uses: actions/checkout@v4
+        with:
+          repository: netifyjs/netify
+          path: netify
+
+      - uses: actions/checkout@v4
+        with:
+          repository: netifyjs/protocol
+          path: protocol
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: inspector/.tool-versions
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Build Netify
+        working-directory: netify
+        run: bun install --frozen-lockfile && bun run build && bun link
+
+      - name: Build the protocol
+        working-directory: protocol
+        run: bun install --frozen-lockfile && bun run build && bun link
+
+      - run: bun install --frozen-lockfile
+        working-directory: inspector
+
+      - run: bun run check
+        working-directory: inspector
