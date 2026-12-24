@@ -1,7 +1,7 @@
 {
   "name": "@netifyjs/inspector",
-  "description": "A page that shows every connection of your Netify server, what it sends and what it costs",
-  "version": "2.0.0",
+  "description": "Web inspector for Netify servers",
+  "version": "2.0.1",
   "type": "module",
   "bin": {
     "netify-inspector": "dist/command/start/index.js"
