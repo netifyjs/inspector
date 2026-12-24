@@ -726,6 +726,7 @@ export const useInspector = defineStore('inspector', () => {
         sent: one.bytes,
         total: 0,
         isPaused: false,
+        thread: null,
       } satisfies InspectedConnection)
 
     pickConnection(Fleet.placed(part, row))

@@ -248,6 +248,7 @@ export class InspectorVisit {
       worlds: this.worlds(),
       world: this.view(),
       connections: book.list(this.search, this.column),
+      threads: book.threads,
       focus: book.focus(this.connection),
       packets: [...this.servers.values()].flatMap((server: ServerProbe) =>
         server.packets(this.packet),

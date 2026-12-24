@@ -4,6 +4,7 @@ import type {
   DatagramChannel,
   ListenerProbe,
   ProbedBytes,
+  ProbedThread,
   ReliablePeer,
   ServerChannel,
 } from '@netifyjs/netify'
@@ -16,6 +17,7 @@ import type {
   InspectedConnection,
   InspectedConnections,
   InspectedFocus,
+  InspectedThread,
   InspectedTraffic,
   SlowConnection,
 } from '../../report/index.ts'
@@ -107,6 +109,11 @@ export class ConnectionBook {
   private entries: Map<number, BookEntry>
 
   /**
+   * Threads that hold them
+   */
+  private holders: readonly InspectedThread[]
+
+  /**
    * Numbers of the connections by session
    */
   private numbers: Map<Session, number>
@@ -130,6 +137,7 @@ export class ConnectionBook {
 
     this.readers = new Map<number, number>()
     this.entries = new Map<number, BookEntry>()
+    this.holders = []
     this.numbers = new Map<Session, number>()
     this.since = performance.now()
   }
@@ -144,6 +152,7 @@ export class ConnectionBook {
     this.entries = new Map<number, BookEntry>()
     this.numbers = new Map<Session, number>()
 
+    const threads: InspectedThread[] = []
     const worlds = this.targets.watchers()
     for (const listener of this.targets.listeners) {
       const probe = this.listeners.get(listener) ?? listener.probe()
@@ -151,6 +160,13 @@ export class ConnectionBook {
 
       const server = this.targets.serverOf(listener)
       const label = ConnectionBook.labelOf(probe)
+      threads.push(
+        ...probe.threads().map((thread: ProbedThread): InspectedThread => ({
+          ...thread,
+          server: label,
+        })),
+      )
+
       for (const connection of probe.connections()) {
         const session = server?.sessionOf(connection.source) ?? null
         const { totalReceived, totalSent, ...read } = connection.read(scale)
@@ -174,6 +190,7 @@ export class ConnectionBook {
       }
     }
 
+    this.holders = threads
     for (const [listener, probe] of this.listeners) {
       if (this.targets.listeners.has(listener)) continue
 
@@ -190,7 +207,15 @@ export class ConnectionBook {
     this.listeners.clear()
     this.readers.clear()
     this.entries.clear()
+    this.holders = []
     this.numbers.clear()
+  }
+
+  /**
+   * Threads that hold connections, at the last look
+   */
+  public get threads(): readonly InspectedThread[] {
+    return this.holders
   }
 
   /**

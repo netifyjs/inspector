@@ -1,4 +1,8 @@
-import type { ConnectionTransport, ProbedHandler } from '@netifyjs/netify'
+import type {
+  ConnectionTransport,
+  ProbedHandler,
+  ProbedThread,
+} from '@netifyjs/netify'
 
 import type {
   ProbedKind,
@@ -226,6 +230,21 @@ export type InspectedConnection = {
    * Whether reads are held back
    */
   readonly isPaused: boolean
+
+  /**
+   * Connection thread that holds it, or null
+   */
+  readonly thread: number | null
+}
+
+/**
+ * A thread that holds connections of a server
+ */
+export type InspectedThread = ProbedThread & {
+  /**
+   * The server it works for
+   */
+  readonly server: string
 }
 
 /**
@@ -401,6 +420,11 @@ export type InspectorStats = {
    * Connections the page asked for
    */
   readonly connections: InspectedConnections
+
+  /**
+   * Threads that hold its connections
+   */
+  readonly threads: readonly InspectedThread[]
 
   /**
    * The picked connection, or null

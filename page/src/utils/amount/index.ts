@@ -33,6 +33,14 @@ export class Amount {
   }
 
   /**
+   * Part of a whole in percent, or a dash
+   * @param value between 0 and 1, or null
+   */
+  public static share(value: number | null): string {
+    return value === null ? '–' : `${(value * 100).toFixed(0)}%`
+  }
+
+  /**
    * How long something's been going
    * @param value how long in ms
    */

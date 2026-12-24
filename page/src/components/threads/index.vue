@@ -34,10 +34,32 @@ const inspector = useInspector()
 const { parts } = storeToRefs<typeof inspector>(inspector)
 
 /**
- * Routers, gateways and pools, if there are any
+ * Threads, routers, gateways and pools, if there are any
  */
 const tables = computed<readonly ThreadTable[]>(() =>
   [
+    {
+      title: 'Connection threads',
+      columns: [
+        'Server',
+        'Thread',
+        'Connections',
+        'Busy',
+        'Waiting',
+        'Restarts',
+      ],
+      rows: parts.value.flatMap(({ member, stats }) =>
+        stats.threads.map((one): readonly string[] => [
+          member.name,
+          one.server,
+          String(one.number),
+          one.connections === null ? '–' : Amount.count(one.connections),
+          one.isRunning ? Amount.share(one.load) : 'down',
+          Amount.size(one.waiting),
+          Amount.count(one.restarts),
+        ]),
+      ),
+    },
     {
       title: 'Routers',
       columns: [

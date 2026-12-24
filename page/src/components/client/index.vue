@@ -47,6 +47,7 @@ const facts = computed<readonly (readonly [name: string, value: string])[]>(
       ['Address', row.isNamed && row.address !== '' ? row.address : null],
       ['Server', row.server],
       ['Process', isSpread ? row.processName : null],
+      ['Thread', row.thread === null ? null : String(row.thread)],
       ['World', row.world],
       ['Ping', row.rtt === null ? null : `${row.rtt.toFixed(0)} ms`],
       ['Waiting', Amount.waiting(row)],

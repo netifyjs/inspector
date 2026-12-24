@@ -101,7 +101,7 @@ export class PageServer {
   public close(): void {
     for (const visit of this.visits.values()) this.hub.close(visit)
     this.visits.clear()
-    this.server?.stop(true)
+    void this.server?.stop(true)
     this.server = null
   }
 

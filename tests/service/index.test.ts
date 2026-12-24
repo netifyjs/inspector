@@ -400,3 +400,35 @@ test('asks other machines for a token', async () => {
   const page = open(inspector.url, { cookie: pair })
   expect((await page.roster((): boolean => true)).processes).toEqual([])
 })
+
+test('shows the threads that hold connections', async () => {
+  const inspector = await inspect()
+  const server = await new ServerBootstrap()
+    .options({ threads: 2 })
+    .childHandler((): void => undefined)
+    .bind({ hostname: '127.0.0.1', port: 0 })
+
+  cleanups.push((): void => {
+    void server.close()
+  })
+
+  inspector.serve(server)
+
+  const socket = connect(server.port, '127.0.0.1')
+  cleanups.push((): void => {
+    socket.destroy()
+  })
+
+  const page = open(inspector.url)
+  const { threads, connections } = await page.next<InspectorStats>(
+    'stats',
+    (stats): boolean =>
+      stats.connections.found === 1 &&
+      stats.threads.every(({ load }): boolean => load !== null),
+  )
+
+  const holder = connections.rows[0]?.thread ?? -1
+  expect<(number | null)[]>(
+    threads.map(({ connections: held }) => held),
+  ).toEqual([0, 1].map((number): number => (number === holder ? 1 : 0)))
+})

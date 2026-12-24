@@ -7,6 +7,7 @@ import type {
   InspectedPool,
   InspectedRouter,
 } from '../../../../../src/scaling/index.ts'
+import type { InspectedThread } from '../../../../../src/report/index.ts'
 import type { FleetPart } from '../../../types/fleet/index.ts'
 import type { Problem } from '../../../types/problem/index.ts'
 import { Amount } from '../../amount/index.ts'
@@ -32,6 +33,11 @@ export class ScalingProblems {
   private static readonly start: number = 10_000
 
   /**
+   * Share of a core that leaves no room
+   */
+  private static readonly full: number = 0.95
+
+  /**
    * Static helpers only
    */
   private constructor() {
@@ -47,6 +53,9 @@ export class ScalingProblems {
     const { clusters, links, routers, gateways, pools } = part.stats.scaling
 
     return [
+      ...part.stats.threads.flatMap((one: InspectedThread): Problem[] =>
+        ScalingProblems.thread(name, one),
+      ),
       ...clusters.flatMap((one: InspectedCluster): Problem[] =>
         ScalingProblems.cluster(one),
       ),
@@ -61,6 +70,28 @@ export class ScalingProblems {
       ),
       ...pools.flatMap((one: InspectedPool): Problem[] =>
         ScalingProblems.pool(name, one),
+      ),
+    ]
+  }
+
+  /**
+   * Connection threads that are down or out of room
+   * @param name the process
+   * @param thread the thread
+   */
+  private static thread(name: string, thread: InspectedThread): Problem[] {
+    const { number, server, isRunning, load } = thread
+    const title = `Thread ${String(number)} of ${server} on ${name}`
+    if (!isRunning) {
+      return [ScalingProblems.of(`${title} is down`, 'Netify starts it again')]
+    }
+
+    if ((load ?? 0) < ScalingProblems.full) return []
+
+    return [
+      ScalingProblems.of(
+        `${title} is flat out`,
+        'A higher threads number spreads the connections further',
       ),
     ]
   }
