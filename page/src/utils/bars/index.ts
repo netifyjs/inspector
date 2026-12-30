@@ -23,6 +23,13 @@ export class TickBars {
   }
 
   /**
+   * Looks up its size and theme again
+   */
+  public measure(): void {
+    this.surface.measure()
+  }
+
+  /**
    * Ticks that fit
    */
   public get room(): number {
@@ -48,7 +55,7 @@ export class TickBars {
     top: number,
     hovered: number | null,
   ): void {
-    const { surface } = this
+    const { surface, room } = this
     const { context, width, height } = surface
     surface.clear()
 
@@ -58,7 +65,7 @@ export class TickBars {
       surface.colour('line'),
     ]
 
-    for (let back = 0; back < this.room; back++) {
+    for (let back = 0; back < room; back++) {
       const tick = ticks.at(-1 - back)
       const size =
         tick === undefined ? 1 : Math.max(2, (tick / top) * (height - 1))

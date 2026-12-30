@@ -1,4 +1,5 @@
 import type {
+  CloseCause,
   ConnectionTransport,
   ProbedHandler,
   ProbedThread,
@@ -522,6 +523,11 @@ export type InspectedEvent = {
   readonly kind: 'started' | 'stopped'
 
   /**
+   * Its number
+   */
+  readonly process: number
+
+  /**
    * What it's called
    */
   readonly name: string
@@ -573,9 +579,429 @@ export type InspectorNote = {
 }
 
 /**
- * Anything the page is sent
+ * A second in the life of a process, or the worst of ten
  */
-export type InspectorReport = InspectorRoster | InspectorNote
+export type InspectedSample = {
+  /**
+   * When it was taken
+   */
+  readonly at: number
+
+  /**
+   * Processor use, 1 for a whole core
+   */
+  readonly load: number
+
+  /**
+   * Memory of the process
+   */
+  readonly memory: number
+
+  /**
+   * Memory of its objects
+   */
+  readonly heap: number
+
+  /**
+   * Memory of its buffers
+   */
+  readonly buffers: number
+
+  /**
+   * Longest wait of the event loop in milliseconds
+   */
+  readonly delay: number
+
+  /**
+   * Milliseconds of garbage collection, or null
+   */
+  readonly collected: number | null
+
+  /**
+   * Open connections
+   */
+  readonly connections: number
+
+  /**
+   * Connections that opened
+   */
+  readonly opened: number
+
+  /**
+   * Connections that ended
+   */
+  readonly closed: number
+
+  /**
+   * Errors and warnings
+   */
+  readonly errors: number
+}
+
+/**
+ * How serious a line is
+ */
+export type LineLevel = 'error' | 'warn' | 'info' | 'debug'
+
+/**
+ * A line the process logged, or an error it didn't handle
+ */
+export type InspectedLine = {
+  /**
+   * When it was written
+   */
+  readonly at: number
+
+  /**
+   * How serious it is
+   */
+  readonly level: LineLevel
+
+  /**
+   * What it says
+   */
+  readonly text: string
+
+  /**
+   * Stack of its error, or null
+   */
+  readonly stack: string | null
+
+  /**
+   * Connection it's about, or null
+   */
+  readonly who: string | null
+}
+
+/**
+ * A connection that ended
+ */
+export type InspectedEnding = {
+  /**
+   * When it ended
+   */
+  readonly at: number
+
+  /**
+   * Its name or address
+   */
+  readonly name: string
+
+  /**
+   * Address of the other end
+   */
+  readonly address: string
+
+  /**
+   * How it got here
+   */
+  readonly transport: ConnectionTransport
+
+  /**
+   * Listener it was on
+   */
+  readonly server: string
+
+  /**
+   * Who ended it, or what did
+   */
+  readonly cause: CloseCause
+
+  /**
+   * Why it ended, in words
+   */
+  readonly reason: string
+
+  /**
+   * WebSocket close code, or null
+   */
+  readonly code: number | null
+
+  /**
+   * Error right before it ended, or null
+   */
+  readonly error: string | null
+
+  /**
+   * Line of code that ended it, or null
+   */
+  readonly place: string | null
+
+  /**
+   * Stack of that code, or null
+   */
+  readonly stack: string | null
+
+  /**
+   * Milliseconds it was open, or null
+   */
+  readonly lasted: number | null
+
+  /**
+   * Bytes it sent here
+   */
+  readonly received: number
+
+  /**
+   * Bytes it was sent
+   */
+  readonly sent: number
+}
+
+/**
+ * What a process wrote down in the last second
+ */
+export type ProcessNews = {
+  /**
+   * The second itself
+   */
+  readonly sample: InspectedSample
+
+  /**
+   * What was logged
+   */
+  readonly lines: readonly InspectedLine[]
+
+  /**
+   * Connections that ended
+   */
+  readonly endings: readonly InspectedEnding[]
+
+  /**
+   * Lines and endings there was no room for
+   */
+  readonly missed: number
+}
+
+/**
+ * Something with the process it came from
+ */
+export type Dated<T> = T & {
+  /**
+   * Number nothing else on the page has
+   */
+  readonly id: number
+
+  /**
+   * Number of the process
+   */
+  readonly process: number
+
+  /**
+   * What the process was called
+   */
+  readonly from: string
+}
+
+/**
+ * Life of one process so far
+ */
+export type InspectedPast = {
+  /**
+   * Number of the process
+   */
+  readonly process: number
+
+  /**
+   * What it's called
+   */
+  readonly name: string
+
+  /**
+   * When it stopped, or null
+   */
+  readonly stopped: number | null
+
+  /**
+   * Its samples, oldest first
+   */
+  readonly samples: readonly InspectedSample[]
+}
+
+/**
+ * Everything from before the page opened
+ */
+export type InspectorPast = {
+  /**
+   * Which report it is
+   */
+  readonly type: 'past'
+
+  /**
+   * Life of each process
+   */
+  readonly processes: readonly InspectedPast[]
+
+  /**
+   * What was logged, oldest first
+   */
+  readonly lines: readonly Dated<InspectedLine>[]
+
+  /**
+   * Connections that ended, oldest first
+   */
+  readonly endings: readonly Dated<InspectedEnding>[]
+}
+
+/**
+ * A process's last second
+ */
+export type InspectorNews = Omit<ProcessNews, 'lines' | 'endings'> & {
+  /**
+   * Which report it is
+   */
+  readonly type: 'news'
+
+  /**
+   * Number of the process
+   */
+  readonly process: number
+
+  /**
+   * What was logged
+   */
+  readonly lines: readonly Dated<InspectedLine>[]
+
+  /**
+   * Connections that ended
+   */
+  readonly endings: readonly Dated<InspectedEnding>[]
+}
+
+/**
+ * A function in a recording, with what it called
+ */
+export type ProfiledCall = {
+  /**
+   * Its name
+   */
+  readonly name: string
+
+  /**
+   * File and line, or empty
+   */
+  readonly place: string
+
+  /**
+   * Milliseconds in it and what it called
+   */
+  readonly total: number
+
+  /**
+   * What it called, longest first
+   */
+  readonly calls: readonly ProfiledCall[]
+}
+
+/**
+ * A function over a whole recording
+ */
+export type ProfiledFunction = {
+  /**
+   * Its name
+   */
+  readonly name: string
+
+  /**
+   * File and line, or empty
+   */
+  readonly place: string
+
+  /**
+   * Milliseconds in its own code
+   */
+  readonly self: number
+
+  /**
+   * Milliseconds in it and what it called
+   */
+  readonly total: number
+}
+
+/**
+ * What a process's processor time went to
+ */
+export type ProcessProfile = {
+  /**
+   * When it started
+   */
+  readonly at: number
+
+  /**
+   * Milliseconds it was recorded for
+   */
+  readonly length: number
+
+  /**
+   * Milliseconds it did something
+   */
+  readonly busy: number
+
+  /**
+   * Busiest functions first
+   */
+  readonly functions: readonly ProfiledFunction[]
+
+  /**
+   * What called what, longest first
+   */
+  readonly calls: readonly ProfiledCall[]
+
+  /**
+   * The recording for other tools, or null
+   */
+  readonly file: string | null
+
+  /**
+   * Why there's nothing, or null
+   */
+  readonly failure: string | null
+}
+
+/**
+ * A recording for the page
+ */
+export type InspectorProfile = {
+  /**
+   * Which report it is
+   */
+  readonly type: 'profile'
+
+  /**
+   * Number of the process
+   */
+  readonly process: number
+
+  /**
+   * The recording
+   */
+  readonly profile: ProcessProfile
+}
+
+/**
+ * Everything a page can hear
+ */
+export type InspectorReport =
+  | InspectorRoster
+  | InspectorNote
+  | InspectorPast
+  | InspectorNews
+  | InspectorProfile
+
+/**
+ * A page asking for a recording
+ */
+export type RecordRequest = {
+  /**
+   * Which process to record
+   */
+  readonly record: number
+
+  /**
+   * How long for
+   */
+  readonly seconds: number
+}
 
 /**
  * What to show of one process

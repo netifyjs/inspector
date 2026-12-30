@@ -11,21 +11,24 @@ import type {
   InspectedPlayer,
   InspectedView,
   InspectorHello,
+  InspectorNews,
   InspectorReport,
   InspectorRequest,
   InspectorRoster,
   InspectorStats,
 } from '../../../../src/report/index.ts'
+import { useDiary } from '../diary/index.ts'
 import type { PlacedConnection } from '../../types/connection/index.ts'
 import type { FleetPart, FleetReport } from '../../types/fleet/index.ts'
 import type { Happening } from '../../types/happening/index.ts'
 import type { PacketKey } from '../../types/packet/index.ts'
 import type { PageName } from '../../types/page/index.ts'
 import type { NamedPlace, Place } from '../../types/place/index.ts'
-import type { Problem } from '../../types/problem/index.ts'
+import type { PassedProblem, Problem } from '../../types/problem/index.ts'
 import { Connection } from '../../utils/connection/index.ts'
 import { Fleet } from '../../utils/fleet/index.ts'
 import { ProblemFinder } from '../../utils/problems/index.ts'
+import { TroubleProblems } from '../../utils/problems/trouble/index.ts'
 
 /**
  * Ticks the page remembers
@@ -43,6 +46,11 @@ const MEMORY = 10
 const EVENTS = 200
 
 /**
+ * Most problems kept after they stopped
+ */
+const PASSED = 20
+
+/**
  * Pages in order
  */
 const PAGES: readonly PageName[] = [
@@ -51,12 +59,24 @@ const PAGES: readonly PageName[] = [
   'Connections',
   'Packets',
   'World',
+  'Logs',
+  'Processor',
 ]
 
 /**
  * What the server says, and what's picked
  */
 export const useInspector = defineStore('inspector', () => {
+  /**
+   * What every process wrote down
+   */
+  const diary = useDiary()
+
+  /**
+   * Seconds that came in while it was paused
+   */
+  const unread: InspectorNews[] = []
+
   /**
    * Whether the server is there
    */
@@ -176,16 +196,20 @@ export const useInspector = defineStore('inspector', () => {
   )
 
   /**
+   * Every process added up, or null
+   */
+  const sum = computed<FleetReport | null>(() =>
+    reports.value.size === 0 ? null : Fleet.sum(counted.value),
+  )
+
+  /**
    * Everything for the last second, or null
    */
   const report = computed<FleetReport | null>(() => {
-    if (reports.value.size === 0) return null
-
-    const sum = Fleet.sum(counted.value)
-    if (!isNarrowed.value) return sum
+    if (sum.value === null || !isNarrowed.value) return sum.value
 
     const own = reports.value.get(chosen.value?.process ?? -1)
-    return { ...sum, packets: own?.packets ?? [] }
+    return { ...sum.value, packets: own?.packets ?? [] }
   })
 
   /**
@@ -216,6 +240,11 @@ export const useInspector = defineStore('inspector', () => {
   const stats = computed<InspectedView | null>(
     () => reports.value.get(place.value?.process ?? -1)?.world ?? null,
   )
+
+  /**
+   * Problems that stopped, last one first
+   */
+  const passed = shallowRef<readonly PassedProblem[]>([])
 
   /**
    * What stands out
@@ -277,9 +306,9 @@ export const useInspector = defineStore('inspector', () => {
    * How many fit in all
    */
   const found = computed<number>(() => {
-    let sum = 0
-    for (const one of counted.value) sum += one.stats.connections.found
-    return sum
+    let all = 0
+    for (const one of counted.value) all += one.stats.connections.found
+    return all
   })
 
   /**
@@ -369,8 +398,8 @@ export const useInspector = defineStore('inspector', () => {
   const happenings = computed<readonly Happening[]>(() =>
     [
       ...(roster.value?.events ?? []).map(
-        ({ at, kind, name, pid }): Happening => ({
-          key: `${String(at)} ${kind} ${name} ${String(pid)}`,
+        ({ at, kind, name, process }): Happening => ({
+          key: `${kind} ${String(process)}`,
           at,
           who: name,
           what: kind,
@@ -404,6 +433,7 @@ export const useInspector = defineStore('inspector', () => {
       if (connected.value && !isThere) {
         clear()
         choose(null)
+        diary.finish(null)
         roster.value = null
         hellos.value = new Map<number, InspectorHello>()
         reports.value = new Map<number, InspectorStats>()
@@ -414,6 +444,7 @@ export const useInspector = defineStore('inspector', () => {
       }
 
       connected.value = isThere
+      if (isThere) ask()
     },
   )
 
@@ -447,13 +478,31 @@ export const useInspector = defineStore('inspector', () => {
 
   const remember = (): void => {
     const known = new Map<string, readonly [Problem, number]>()
+    const gone = new Map<string, PassedProblem>(
+      passed.value.map((one): [string, PassedProblem] => [
+        one.problem.key,
+        one,
+      ]),
+    )
+
     for (const [key, [problem, age]] of recent.value) {
       if (age < MEMORY) known.set(key, [problem, age + 1])
+      else gone.set(key, { problem, at: Date.now() - MEMORY * 1000 })
     }
 
-    for (const problem of ProblemFinder.find(parts.value, kinds.value)) {
+    const found = [
+      ...ProblemFinder.find(parts.value, kinds.value),
+      ...TroubleProblems.find(diary.lines, diary.lives, diary.latest),
+    ]
+
+    for (const problem of found) {
       known.set(problem.key, [problem, 0])
+      gone.delete(problem.key)
     }
+
+    passed.value = [...gone.values()]
+      .sort((left, right): number => right.at - left.at)
+      .slice(0, PASSED)
 
     recent.value = known
   }
@@ -593,6 +642,7 @@ export const useInspector = defineStore('inspector', () => {
 
   const attend = (next: InspectorRoster): void => {
     roster.value = next
+    diary.settle(next.processes)
     const isHere = ([id]: readonly [number, unknown]): boolean =>
       next.processes.some((member): boolean => member.id === id)
 
@@ -615,6 +665,23 @@ export const useInspector = defineStore('inspector', () => {
   const hear = (message: InspectorReport): void => {
     if (message.type === 'roster') {
       attend(message)
+      return
+    }
+
+    if (message.type === 'past') {
+      diary.recall(message)
+      return
+    }
+
+    if (message.type === 'news') {
+      if (paused.value) unread.push(message)
+      else diary.add(message)
+
+      return
+    }
+
+    if (message.type === 'profile') {
+      diary.finish(message)
       return
     }
 
@@ -742,6 +809,25 @@ export const useInspector = defineStore('inspector', () => {
   }
 
   /**
+   * Records where the processor time of a process goes
+   * @param process number of the process
+   * @param seconds how long
+   */
+  const record = (process: number, seconds: number): void => {
+    diary.expect(process, seconds)
+    connection.record({ record: process, seconds })
+  }
+
+  /**
+   * Shows what was logged around a moment
+   * @param at the moment
+   */
+  const goBack = (at: number): void => {
+    diary.moment = at
+    page.value = 'Logs'
+  }
+
+  /**
    * Goes to the page that shows a problem
    * @param problem the problem
    */
@@ -779,6 +865,12 @@ export const useInspector = defineStore('inspector', () => {
     if (ticket.value === null) ask()
   })
 
+  watch(paused, (isPaused: boolean): void => {
+    if (isPaused) return
+
+    for (const news of unread.splice(0)) diary.add(news)
+  })
+
   watch([search, column], (): void => {
     if (ticket.value === null) ask()
   })
@@ -811,9 +903,12 @@ export const useInspector = defineStore('inspector', () => {
     received,
     sent,
     problems,
+    passed,
     packet,
     pickPacket,
     visit,
+    record,
+    goBack,
     connected,
     hello,
     live,

@@ -3,9 +3,12 @@ import type { ProbedMessage, ProbedPacket } from '@netifyjs/protocol'
 import { X } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 
+import { useTape } from '../../composables/tape/index.ts'
 import { useInspector } from '../../stores/inspector/index.ts'
 import { Amount } from '../../utils/amount/index.ts'
+import { Download } from '../../utils/download/index.ts'
 import { PacketWords } from '../../utils/words/index.ts'
+import Search from '../search/index.vue'
 
 /**
  * A packet class up close
@@ -71,6 +74,48 @@ watch(
     kept.value = null
   },
 )
+
+/**
+ * What to look for
+ */
+const search = ref<string>('')
+
+/**
+ * Everything that went by while this was open
+ */
+const { entries, isTorn } = useTape<ProbedMessage>(
+  (): readonly ProbedMessage[] => props.packet.recent,
+  (): string => props.packet.direction + props.packet.name,
+  (left, right): boolean =>
+    left.at === right.at &&
+    left.who === right.who &&
+    summary(left) === summary(right),
+)
+
+/**
+ * What fits the search
+ */
+const found = computed<readonly ProbedMessage[]>(() => {
+  const text = search.value.trim().toLowerCase()
+  if (text === '') return entries.value
+
+  return entries.value.filter((message): boolean =>
+    `${message.who} ${summary(message)}`.toLowerCase().includes(text),
+  )
+})
+
+/**
+ * Saves what fits the search
+ */
+const save = (): void => {
+  Download.json(
+    `${props.packet.name}.json`,
+    found.value.map(({ fields, ...rest }) => ({
+      ...rest,
+      fields: Object.fromEntries(fields),
+    })),
+  )
+}
 </script>
 
 <template>
@@ -109,9 +154,18 @@ watch(
       </dl>
       <p v-else class="none">None in a while</p>
     </section>
+    <div class="tools">
+      <Search v-model="search" label="Name or value" />
+      <button type="button" :disabled="found.length === 0" @click="save">
+        Download {{ Amount.count(found.length) }}
+      </button>
+    </div>
+    <p v-if="isTorn" class="torn">
+      More of these go by than the page can keep up with, and some are missing
+    </p>
     <ul class="scroll" aria-label="Recent">
       <li
-        v-for="(message, index) in props.packet.recent"
+        v-for="(message, index) in found.slice(0, 300)"
         :key="index"
         :class="{ picked: isShown(message) }"
       >
@@ -277,5 +331,26 @@ li .number:last-child {
   ul {
     max-height: 400px;
   }
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px;
+}
+
+.tools button {
+  color: var(--muted);
+}
+
+.tools button:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+.torn {
+  padding: 0 24px 14px;
+  color: var(--muted);
 }
 </style>

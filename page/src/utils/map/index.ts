@@ -147,6 +147,13 @@ export class WorldMap {
   }
 
   /**
+   * Whether it has to be drawn again on the next frame
+   */
+  public get isMoving(): boolean {
+    return this.motion.isMoving(performance.now())
+  }
+
+  /**
    * Starts on another world
    * @param kinds numbers of its classes
    */
@@ -213,6 +220,8 @@ export class WorldMap {
    * @param marks what to point out
    */
   public draw(marks: MapMarks): void {
+    this.surface.measure()
+
     const { surface, camera, world, width, height } = this
     const { context } = surface
     surface.clear()
@@ -269,7 +278,7 @@ export class WorldMap {
     world: ProbedWorld,
     owners: ReadonlyMap<number, InspectedPlayer>,
   ): void {
-    const { surface, width, height } = this
+    const { surface, camera, progress, width, height } = this
     const { context } = surface
     const things = { near: new Path2D(), far: new Path2D() }
     const players = { near: new Path2D(), far: new Path2D() }
@@ -277,7 +286,8 @@ export class WorldMap {
     for (const [id, { kind, points }] of this.motion.tracks) {
       if (this.hidden.has(kind)) continue
 
-      const [x, y] = this.place(points)
+      const x = camera.across(MapMotion.between(points, 0, progress), width)
+      const y = camera.down(MapMotion.between(points, 1, progress), height)
       if (x < -20 || y < -20 || x > width + 20 || y > height + 20) continue
 
       const isPlayer = owners.has(id)

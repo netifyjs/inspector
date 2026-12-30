@@ -68,8 +68,10 @@ export class MapCamera {
 
     let [left, right, top, bottom] = this.bounds
     for (let index = 0; index < places.length; index += 4) {
-      const x = places[index + 2] ?? 0
-      const y = places[index + 3] ?? 0
+      const x = places[index + 2]
+      const y = places[index + 3]
+      if (x == null || y == null) continue
+
       left = Math.min(left, x)
       right = Math.max(right, x)
       top = Math.min(top, y)
@@ -77,6 +79,8 @@ export class MapCamera {
     }
 
     this.bounds = [left, right, top, bottom]
+    if (left > right) return
+
     this.x = (left + right) / 2
     this.y = (top + bottom) / 2
     this.scale = Math.min(

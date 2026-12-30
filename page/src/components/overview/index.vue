@@ -8,6 +8,7 @@ import type { PlacedConnection } from '../../types/connection/index.ts'
 import { Amount } from '../../utils/amount/index.ts'
 import Focus from '../focus/index.vue'
 import Figures from '../figures/index.vue'
+import Past from '../past/index.vue'
 import Problems from '../problems/index.vue'
 import Strip from '../strip/index.vue'
 import Worlds from '../worlds/index.vue'
@@ -110,6 +111,7 @@ const open = (one: ProbedPacket): void => {
   <main class="overview scroll">
     <Figures />
     <Problems />
+    <Past />
     <div class="traffic">
       <Strip
         label="Sent"

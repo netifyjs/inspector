@@ -1,9 +1,12 @@
+import { Archive } from '../archive/index.ts'
 import type {
   InspectedEvent,
   InspectedMember,
   InspectedProcess,
   InspectorReport,
   InspectorRequest,
+  ProcessNews,
+  ProcessProfile,
   ProcessReport,
   ProcessRequest,
 } from '../report/index.ts'
@@ -24,6 +27,13 @@ export type HubChannel = {
    * @param visit number of the page
    */
   leave(visit: number): void
+
+  /**
+   * Records where its processor time goes
+   * @param visit number of the page
+   * @param seconds how long
+   */
+  record(visit: number, seconds: number): void
 }
 
 /**
@@ -95,6 +105,11 @@ export class Hub {
   private readonly pages: Map<number, Page>
 
   /**
+   * What every process did
+   */
+  private readonly archive: Archive
+
+  /**
    * Those that came and went
    */
   private readonly events: InspectedEvent[]
@@ -116,6 +131,7 @@ export class Hub {
     this.members = new Map<number, Member>()
     this.pages = new Map<number, Page>()
     this.events = []
+    this.archive = new Archive()
     this.next = 1
     this.isStale = false
   }
@@ -142,7 +158,8 @@ export class Hub {
   public join(process: InspectedProcess, channel: HubChannel): number {
     const id = this.next++
     this.members.set(id, { process, channel })
-    this.note('started', process)
+    this.archive.meet(id, process)
+    this.note('started', id, process)
     for (const visit of this.pages.keys()) this.ask(visit, id)
 
     return id
@@ -157,11 +174,11 @@ export class Hub {
     const member = this.members.get(id)
     if (member === undefined) return
 
-    const { pid, name } = member.process
     member.process = process
-    const index = this.events.findLastIndex(
+    this.archive.meet(id, process)
+    const index = this.events.findIndex(
       (event: InspectedEvent): boolean =>
-        event.kind === 'started' && event.pid === pid && event.name === name,
+        event.kind === 'started' && event.process === id,
     )
 
     const event = this.events[index]
@@ -181,18 +198,73 @@ export class Hub {
     if (member === undefined) return
 
     this.members.delete(id)
+    this.archive.bury(id)
     for (const page of this.pages.values()) page.asked.delete(id)
-    this.note('stopped', member.process)
+    this.note('stopped', id, member.process)
   }
 
   /**
    * Passes on what a process has to say
    * @param id its number
-   * @param visit number of the page
+   * @param visits numbers of the pages
    * @param report what it has to say
    */
-  public deliver(id: number, visit: number, report: ProcessReport): void {
-    this.pages.get(visit)?.send({ type: 'note', process: id, report })
+  public deliver(
+    id: number,
+    visits: readonly number[],
+    report: ProcessReport,
+  ): void {
+    const note: InspectorReport = { type: 'note', process: id, report }
+    for (const visit of visits) this.pages.get(visit)?.send(note)
+  }
+
+  /**
+   * Takes down what a process did in a second
+   * @param id number of the process
+   * @param news what it did
+   */
+  public tell(id: number, news: ProcessNews): void {
+    const report = this.archive.add(id, news)
+    if (report === null) return
+
+    for (const page of this.pages.values()) page.send(report)
+  }
+
+  /**
+   * Takes down the last words of a process that crashed
+   * @param host machine it ran on
+   * @param pid number the system gave it
+   * @param thread number of the thread, or 0
+   * @param news what it said
+   */
+  public recall(
+    host: string,
+    pid: number,
+    thread: number,
+    news: ProcessNews,
+  ): void {
+    const id = this.archive.find(host, pid, thread)
+    if (id !== null) this.tell(id, news)
+  }
+
+  /**
+   * Asks a process for a recording
+   * @param visit number of the page
+   * @param id number of the process
+   * @param seconds how long
+   */
+  public record(visit: number, id: number, seconds: number): void {
+    this.members.get(id)?.channel.record(visit, seconds)
+  }
+
+  /**
+   * Passes a recording on to the page that asked
+   * @param id number of the process
+   * @param visit number of the page
+   * @param profile the recording
+   */
+  public recorded(id: number, visit: number, profile: ProcessProfile): void {
+    this.pages.get(visit)?.send({ type: 'profile', process: id, profile })
   }
 
   /**
@@ -205,6 +277,7 @@ export class Hub {
     const request = { process: null, ...Hub.nothing }
     this.pages.set(visit, { send, request, asked })
     send(this.roster())
+    send(this.archive.past)
     for (const id of this.members.keys()) this.ask(visit, id)
 
     return visit
@@ -258,11 +331,15 @@ export class Hub {
   /**
    * Writes down that a process came or went
    * @param kind which of the two
+   * @param id its number
    * @param process the process
    */
-  private note(kind: InspectedEvent['kind'], process: InspectedProcess): void {
-    const { name, pid } = process
-    this.events.push({ at: Date.now(), kind, name, pid })
+  private note(
+    kind: InspectedEvent['kind'],
+    id: number,
+    { name, pid }: InspectedProcess,
+  ): void {
+    this.events.push({ at: Date.now(), kind, process: id, name, pid })
     if (this.events.length > Hub.memory) this.events.shift()
     this.change()
   }

@@ -28,7 +28,7 @@
     "check": "bun run typecheck && bun run lint && bun --bun prettier --check . && bun run build && bun test"
   },
   "engines": {
-    "bun": ">=1.4.4",
+    "bun": ">=1.5.0",
     "node": ">=22.15.0"
   },
   "author": "Sxip",

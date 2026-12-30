@@ -1,5 +1,4 @@
 <script lang="ts" setup>
-import { Search } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
@@ -7,6 +6,7 @@ import type { ConnectionColumn } from '../../../../src/report/index.ts'
 import { useInspector } from '../../stores/inspector/index.ts'
 import type { PlacedConnection } from '../../types/connection/index.ts'
 import { Amount } from '../../utils/amount/index.ts'
+import Search from '../search/index.vue'
 
 /**
  * A column of the table
@@ -185,17 +185,9 @@ const pick = (row: PlacedConnection): void => {
 <template>
   <section class="clients" aria-label="Connections">
     <header>
+      <slot></slot>
       <p>{{ Amount.count(found) }} {{ search === '' ? 'open' : 'found' }}</p>
-      <label>
-        <Search :size="14" aria-hidden="true" />
-        <input
-          v-model="search"
-          type="search"
-          maxlength="200"
-          placeholder="Name, address or world"
-          aria-label="Find a connection"
-        />
-      </label>
+      <Search v-model="search" label="Name, address or world" />
     </header>
     <div class="scroll">
       <table v-if="connections.length > 0">
@@ -273,33 +265,8 @@ header {
 }
 
 header p {
+  margin-right: auto;
   color: var(--muted);
-}
-
-label {
-  display: flex;
-  height: 30px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  border: 1px solid var(--edge);
-  margin-left: auto;
-  color: var(--faint);
-}
-
-label:focus-within {
-  border-color: var(--fg);
-}
-
-input {
-  width: 190px;
-  color: var(--fg);
-  font-size: 13px;
-  outline: none;
-}
-
-input::placeholder {
-  color: var(--faint);
 }
 
 .scroll {

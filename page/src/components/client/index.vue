@@ -4,6 +4,8 @@ import { X } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 
+import type { Dated, InspectedEnding } from '../../../../src/report/index.ts'
+import { useDiary } from '../../stores/diary/index.ts'
 import { useInspector } from '../../stores/inspector/index.ts'
 import type { PlacedConnection } from '../../types/connection/index.ts'
 import { Amount } from '../../utils/amount/index.ts'
@@ -78,6 +80,26 @@ const open = (one: ProbedPacket): void => {
   inspector.pickPacket(one)
   page.value = 'Packets'
 }
+
+/**
+ * What every process wrote down
+ */
+const diary = useDiary()
+const { endings } = storeToRefs<typeof diary>(diary)
+
+/**
+ * How it ended, or null
+ */
+const ending = computed<Dated<InspectedEnding> | null>(() => {
+  if (!isGone.value) return null
+
+  const { process, name } = props.connection
+  return (
+    endings.value.findLast(
+      (one): boolean => one.process === process && one.name === name,
+    ) ?? null
+  )
+})
 </script>
 
 <template>
@@ -93,6 +115,12 @@ const open = (one: ProbedPacket): void => {
         <X :size="15" />
       </button>
     </header>
+    <p v-if="ending !== null" class="summary reason">
+      {{ ending.reason }}
+      <span v-if="ending.place !== null" class="number">{{
+        ending.place
+      }}</span>
+    </p>
     <dl>
       <div v-for="[name, value] in facts" :key="name">
         <dt>{{ name }}</dt>
@@ -115,7 +143,12 @@ const open = (one: ProbedPacket): void => {
     </p>
     <template v-else>
       <Pipeline :handlers="focus.handlers" />
-      <Bytes v-if="!isNarrowed" :bytes="focus.bytes" />
+      <Bytes
+        v-if="!isNarrowed"
+        :bytes="focus.bytes"
+        :name="props.connection.name"
+        :owner="`${props.connection.process} ${props.connection.id}`"
+      />
       <section v-else aria-labelledby="own">
         <h3 id="own" class="label">Packets</h3>
         <ul>
@@ -197,6 +230,11 @@ dd {
 .summary {
   padding: 14px 24px 0;
   color: var(--muted);
+}
+
+.reason {
+  padding: 0 24px 12px;
+  color: var(--fg);
 }
 
 .summary button {

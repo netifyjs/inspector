@@ -12,7 +12,7 @@ const inspector = useInspector()
 /**
  * The parts the list shows
  */
-const { problems, report } = storeToRefs<typeof inspector>(inspector)
+const { passed, problems, report } = storeToRefs<typeof inspector>(inspector)
 </script>
 
 <template>
@@ -22,7 +22,7 @@ const { problems, report } = storeToRefs<typeof inspector>(inspector)
       {{
         report === null
           ? 'Looking'
-          : 'None right now. Failing handlers, slow ticks and connections that fall behind show up here.'
+          : 'None right now. Errors, freezes, slow ticks and connections that fall behind show up here.'
       }}
     </p>
     <ul v-else>
@@ -34,6 +34,22 @@ const { problems, report } = storeToRefs<typeof inspector>(inspector)
         </button>
       </li>
     </ul>
+    <details v-if="passed.length > 0">
+      <summary>
+        Earlier <span class="number">{{ passed.length }}</span>
+      </summary>
+      <ul>
+        <li v-for="{ problem, at } in passed" :key="problem.key">
+          <button type="button" @click="inspector.goBack(at)">
+            <span class="title">{{ problem.title }}</span>
+            <span class="detail"
+              >Last seen at {{ new Date(at).toLocaleTimeString('en-GB') }}</span
+            >
+            <ArrowRight :size="15" aria-hidden="true" />
+          </button>
+        </li>
+      </ul>
+    </details>
   </section>
 </template>
 
@@ -81,6 +97,13 @@ button:focus-visible {
 
 .detail {
   color: var(--muted);
+}
+
+summary {
+  padding: 10px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  cursor: pointer;
 }
 
 svg {

@@ -19,12 +19,14 @@ import {
   type Session,
 } from '@netifyjs/protocol'
 
-import { Inspector } from '../../src/index.ts'
+import { Inspector, type InspectorOptions } from '../../src/index.ts'
+import { TokenKeys } from '../../src/keys/index.ts'
 import type {
   InspectorHello,
   InspectorLive,
   InspectorStats,
 } from '../../src/report/index.ts'
+import { createCertificate } from '../fixtures/certificate/index.ts'
 import { Page } from '../fixtures/page/index.ts'
 
 /**
@@ -94,7 +96,7 @@ const build = (): SyncWorld =>
   )
 
 const inspect = async (
-  options: { readonly token?: string } = {},
+  options: Omit<InspectorOptions, 'port'> = {},
 ): Promise<Inspector> => {
   const inspector = await Inspector.listen({ port: 0, ...options })
   cleanups.push((): void => {
@@ -137,6 +139,14 @@ test('keeps pages up to date with the worlds', async () => {
   const place = { process: own?.id ?? null, world: 'cave' }
   page.ask({ ...place, entity: rock.id })
   await page.next<InspectorHello>(
+    'hello',
+    (hello: InspectorHello): boolean => hello.world === 'cave',
+  )
+
+  const other = open(inspector.url)
+  await other.roster((): boolean => true)
+  other.ask(place)
+  await other.next<InspectorHello>(
     'hello',
     (hello: InspectorHello): boolean => hello.world === 'cave',
   )
@@ -370,10 +380,17 @@ test('turns strangers away', async () => {
   await foreign.closed
   expect(foreign.reports).toEqual([])
 
-  const rude = open(inspector.url)
-  await rude.roster((): boolean => true)
-  rude.socket.send('{"world":1}')
-  await rude.closed
+  const posted = await fetch(url, { method: 'POST' })
+  expect(posted.status).toBe(405)
+  expect(posted.headers.get('x-content-type-options')).toBe('nosniff')
+
+  for (const wish of [{ entity: 1.5 }, { search: 'x'.repeat(201) }]) {
+    const rude = open(inspector.url)
+    await rude.roster((): boolean => true)
+    rude.ask(wish)
+    await rude.closed
+  }
+
   expect(inspector.visitors).toBe(0)
 })
 
@@ -395,9 +412,35 @@ test('asks other machines for a token', async () => {
   expect(cookie).toContain('HttpOnly; SameSite=Strict')
   expect(cookie).not.toContain(encodeURIComponent(token))
 
+  expect(cookie).not.toContain('Secure')
+
+  const key = `${url}?token=${TokenKeys.page(token)}`
+  const proxied = await statusOf(key, { 'x-forwarded-proto': 'https' })
+  expect(proxied.headers['set-cookie']?.[0]).toContain('; Secure')
+  const wrong = `${url}?token=${TokenKeys.agents(token)}`
+  expect((await statusOf(wrong)).statusCode).toBe(403)
+
   const [pair = ''] = cookie.split(';')
   expect((await statusOf(url, { cookie: pair })).statusCode).toBe(200)
   const page = open(inspector.url, { cookie: pair })
+  expect((await page.roster((): boolean => true)).processes).toEqual([])
+})
+
+test('serves the page over HTTPS', async () => {
+  const tls = await createCertificate()
+  const inspector = await inspect({ token, tls })
+  const { url } = inspector
+  expect(url).toStartWith('https:')
+
+  const admitted = await fetch(`${url}?token=${TokenKeys.page(token)}`, {
+    redirect: 'manual',
+    tls: { rejectUnauthorized: false },
+  })
+
+  const cookie = admitted.headers.get('set-cookie') ?? ''
+  expect(cookie).toContain('; Secure')
+
+  const page = open(url, { cookie: cookie.split(';')[0] ?? '' })
   expect((await page.roster((): boolean => true)).processes).toEqual([])
 })
 

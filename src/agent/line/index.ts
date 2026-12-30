@@ -1,9 +1,17 @@
 import { connect } from 'node:tls'
+import { isMainThread, threadId } from 'node:worker_threads'
 
 import type { PlayerNamer } from '@netifyjs/protocol'
 
 import type { AgentMessage, HubMessage } from '../../message/index.ts'
-import type { InspectedProcess, ProcessReport } from '../../report/index.ts'
+import type {
+  InspectedProcess,
+  ProcessNews,
+  ProcessProfile,
+  ProcessReport,
+} from '../../report/index.ts'
+import { CrashNotes } from '../../diary/crash/index.ts'
+import { MessageReader } from '../../reader/index.ts'
 import { Seal } from '../../seal/index.ts'
 import { LineWire } from '../../wire/index.ts'
 import { InspectorAgent } from '../service/index.ts'
@@ -17,12 +25,17 @@ export class AgentLine {
   /**
    * Which messages it speaks
    */
-  public static readonly version: number = 1
+  public static readonly version: number = 3
 
   /**
    * Milliseconds before it tries again
    */
   private static readonly delay: number = 1000
+
+  /**
+   * Most seconds kept while the inspector is away
+   */
+  private static readonly longest: number = 300
 
   /**
    * Milliseconds before it tries again after it was turned away
@@ -55,6 +68,16 @@ export class AgentLine {
   private wire: LineWire<HubMessage, AgentMessage> | null
 
   /**
+   * Last words of processes on this machine
+   */
+  private readonly notes: CrashNotes
+
+  /**
+   * Seconds from while the inspector was away
+   */
+  private readonly unsaid: ProcessNews[]
+
+  /**
    * Whether it's connected or trying to be
    */
   private isOpen: boolean
@@ -78,17 +101,28 @@ export class AgentLine {
     this.seal = new Seal(options.secret)
     this.say = say
     this.wire = null
+    this.notes = new CrashNotes(options.secret)
+    this.unsaid = []
     this.isOpen = false
     this.hasFailed = false
     this.agent = new InspectorAgent(
       {
-        report: (visit: number, report: ProcessReport): void => {
-          if (report.type === 'live' && this.wire?.isBacked === true) return
-
-          this.wire?.send({ type: 'report', visit, report })
+        report: (visits: readonly number[], report: ProcessReport): void => {
+          this.wire?.send({ type: 'report', visits, report })
         },
+        isBacked: (): boolean => this.wire?.isBacked === true,
         describe: (process: InspectedProcess): void => {
           this.wire?.send({ type: 'process', process })
+        },
+        tell: (news: ProcessNews): void => {
+          this.tell(news)
+        },
+        crash: (news: ProcessNews): void => {
+          const thread = isMainThread ? 0 : threadId
+          this.notes.write({ pid: process.pid, thread, news })
+        },
+        recorded: (visit: number, profile: ProcessProfile): void => {
+          this.wire?.send({ type: 'profile', visit, profile })
         },
       },
       namer,
@@ -102,7 +136,35 @@ export class AgentLine {
     if (this.isOpen) return
 
     this.isOpen = true
+    this.agent.start()
     this.dial()
+  }
+
+  /**
+   * Passes on a second, or keeps it for later
+   * @param news what happened in it
+   */
+  private tell(news: ProcessNews): void {
+    if (this.wire !== null) {
+      this.wire.send({ type: 'news', news })
+      return
+    }
+
+    this.unsaid.push(news)
+    if (this.unsaid.length > AgentLine.longest) this.unsaid.shift()
+  }
+
+  /**
+   * Passes on what was kept, with the last words of anything that crashed
+   * @param wire way to the inspector
+   */
+  private catchUp(wire: LineWire<HubMessage, AgentMessage>): void {
+    for (const words of this.notes.takeAll()) {
+      const message = MessageReader.agent({ type: 'words', ...words })
+      if (message !== null) wire.send(message)
+    }
+
+    for (const news of this.unsaid.splice(0)) wire.send({ type: 'news', news })
   }
 
   /**
@@ -113,6 +175,7 @@ export class AgentLine {
     const socket = connect({ ...this.seal.dialler, host: hostname, port })
     const wire = new LineWire<HubMessage, AgentMessage>(
       socket,
+      (value: unknown): HubMessage | null => MessageReader.hub(value),
       (message: HubMessage): void => {
         this.hear(message, wire)
       },
@@ -138,7 +201,7 @@ export class AgentLine {
         this.hasFailed = true
         this.say(
           isGreeted
-            ? 'Inspector turned this process away'
+            ? 'Inspector turned this process away, its token or version is different'
             : `Inspector is not at ${hostname}:${String(port)}`,
         )
       }
@@ -165,7 +228,10 @@ export class AgentLine {
       this.hasFailed = false
       this.wire = wire
       wire.send({ type: 'process', process: this.agent.process })
+      this.catchUp(wire)
     } else if (message.type === 'leave') this.agent.leave(message.visit)
-    else this.agent.ask(message.visit, message.request)
+    else if (message.type === 'record') {
+      void this.agent.record(message.visit, message.seconds)
+    } else this.agent.ask(message.visit, message.request)
   }
 }

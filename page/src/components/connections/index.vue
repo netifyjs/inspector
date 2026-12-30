@@ -1,9 +1,12 @@
 <script lang="ts" setup>
 import { storeToRefs } from 'pinia'
+import { ref } from 'vue'
 
 import { useInspector } from '../../stores/inspector/index.ts'
 import Client from '../client/index.vue'
 import Clients from '../clients/index.vue'
+import Closed from '../closed/index.vue'
+import Segments from '../segments/index.vue'
 
 /**
  * What the server says, and what's picked
@@ -14,11 +17,38 @@ const inspector = useInspector()
  * The picked connection, or null
  */
 const { chosen } = storeToRefs<typeof inspector>(inspector)
+
+/**
+ * Lists to switch between
+ */
+const LISTS: readonly string[] = ['Open', 'Closed']
+
+/**
+ * The list on show
+ */
+const list = ref<string>('Open')
 </script>
 
 <template>
-  <main class="connections" :class="{ split: chosen !== null }">
-    <Clients class="clients" />
+  <main v-if="list === 'Closed'" class="connections">
+    <Closed>
+      <Segments
+        label="Connections"
+        :options="LISTS"
+        :picked="list"
+        @pick="list = $event"
+      />
+    </Closed>
+  </main>
+  <main v-else class="connections" :class="{ split: chosen !== null }">
+    <Clients class="clients">
+      <Segments
+        label="Connections"
+        :options="LISTS"
+        :picked="list"
+        @pick="list = $event"
+      />
+    </Clients>
     <Client v-if="chosen !== null" class="client" :connection="chosen" />
   </main>
 </template>

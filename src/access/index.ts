@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
+import { TokenKeys } from '../keys/index.ts'
+import { PageReply } from '../reply/index.ts'
 import { Secret } from '../secret/index.ts'
 
 /**
@@ -23,9 +25,9 @@ export class InspectorAccess {
   ])
 
   /**
-   * The token, or null
+   * The token and the key in the printed address, or null
    */
-  private readonly secret: Secret | null
+  private readonly secrets: readonly Secret[] | null
 
   /**
    * What the cookie says instead of the token
@@ -33,11 +35,21 @@ export class InspectorAccess {
   private readonly pass: string
 
   /**
+   * What the cookie has to say
+   */
+  private readonly stamp: Secret
+
+  /**
    * @param token what visitors have to know, or null
    */
   private constructor(token: string | null) {
-    this.secret = token === null ? null : new Secret(token)
+    this.secrets =
+      token === null
+        ? null
+        : [new Secret(token), new Secret(TokenKeys.page(token))]
+
     this.pass = randomBytes(32).toString('hex')
+    this.stamp = new Secret(this.pass)
   }
 
   /**
@@ -58,7 +70,7 @@ export class InspectorAccess {
    * @param url where it's going
    */
   public allows(request: Request, url: URL): boolean {
-    if (this.secret === null) return InspectorAccess.local.has(url.hostname)
+    if (this.secrets === null) return InspectorAccess.local.has(url.hostname)
 
     const cookies = request.headers.get('cookie') ?? ''
     const name = `${InspectorAccess.cookie(url)}=`
@@ -68,7 +80,7 @@ export class InspectorAccess {
       .some(
         (cookie: string): boolean =>
           cookie.startsWith(name) &&
-          new Secret(this.pass).matches(cookie.slice(name.length)),
+          this.stamp.matches(cookie.slice(name.length)),
       )
   }
 
@@ -88,22 +100,32 @@ export class InspectorAccess {
 
   /**
    * Trades a token in the address for a cookie, or null
-   * @param url where the request is going
+   * @param request the request
+   * @param url where it's going
    */
-  public admit(url: URL): Response | null {
+  public admit(request: Request, url: URL): Response | null {
     const token = url.searchParams.get('token')
-    if (token === null || this.secret === null) return null
-    if (!this.secret.matches(token)) return null
+    if (token === null || this.secrets === null) return null
+    if (!this.secrets.some((one: Secret): boolean => one.matches(token))) {
+      return null
+    }
 
-    return new Response(null, {
-      status: 303,
-      headers: {
-        location: '/',
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-        'set-cookie': `${InspectorAccess.cookie(url)}=${this.pass}; Path=/; HttpOnly; SameSite=Strict`,
-      },
-    })
+    const cookie = `${InspectorAccess.cookie(url)}=${this.pass}; Path=/; HttpOnly; SameSite=Strict`
+    return PageReply.admission(
+      InspectorAccess.isEncrypted(request, url) ? `${cookie}; Secure` : cookie,
+    )
+  }
+
+  /**
+   * Whether the browser came over HTTPS
+   * @param request the request
+   * @param url where it's going
+   */
+  private static isEncrypted(request: Request, url: URL): boolean {
+    return (
+      url.protocol === 'https:' ||
+      request.headers.get('x-forwarded-proto') === 'https'
+    )
   }
 
   /**

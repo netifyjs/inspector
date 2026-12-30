@@ -42,10 +42,43 @@ export class ConnectionOrder {
   }
 
   /**
+   * The first few in order
+   * @param rows the connections
+   * @param column what they're sorted by
+   * @param most how many to take
+   */
+  public static first<R extends InspectedConnection>(
+    rows: readonly R[],
+    column: ConnectionColumn,
+    most: number,
+  ): readonly R[] {
+    const compare = ConnectionOrder.by(column)
+    const kept: R[] = []
+    for (const row of rows) {
+      let from = 0
+      let to = kept.length
+      const last = kept[to - 1]
+      if (to === most && last !== undefined && compare(row, last) > 0) continue
+
+      while (from < to) {
+        const middle = (from + to) >> 1
+        const other = kept[middle]
+        if (other !== undefined && compare(row, other) < 0) to = middle
+        else from = middle + 1
+      }
+
+      kept.splice(from, 0, row)
+      if (kept.length > most) kept.pop()
+    }
+
+    return kept
+  }
+
+  /**
    * How to sort them
    * @param column what they're sorted by
    */
-  public static by(
+  private static by(
     column: ConnectionColumn,
   ): (left: InspectedConnection, right: InspectedConnection) => number {
     if (column === 'name') {

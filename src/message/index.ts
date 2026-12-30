@@ -1,5 +1,7 @@
 import type {
   InspectedProcess,
+  ProcessNews,
+  ProcessProfile,
   ProcessReport,
   ProcessRequest,
 } from '../report/index.ts'
@@ -37,19 +39,67 @@ export type AgentMessage =
     }
   | {
       /**
-       * Answers an open page
+       * Answers open pages
        */
       readonly type: 'report'
 
       /**
-       * Number of the page
+       * Numbers of the pages it's for
        */
-      readonly visit: number
+      readonly visits: readonly number[]
 
       /**
        * What it has to say
        */
       readonly report: ProcessReport
+    }
+  | {
+      /**
+       * Which message it is
+       */
+      readonly type: 'news'
+
+      /**
+       * What happened in the last second
+       */
+      readonly news: ProcessNews
+    }
+  | {
+      /**
+       * Which message it is
+       */
+      readonly type: 'words'
+
+      /**
+       * Number of the process that crashed
+       */
+      readonly pid: number
+
+      /**
+       * Number of the thread, or 0
+       */
+      readonly thread: number
+
+      /**
+       * What it said last
+       */
+      readonly news: ProcessNews
+    }
+  | {
+      /**
+       * Which message it is
+       */
+      readonly type: 'profile'
+
+      /**
+       * Number of the page that asked
+       */
+      readonly visit: number
+
+      /**
+       * The recording
+       */
+      readonly profile: ProcessProfile
     }
 
 /**
@@ -88,4 +138,20 @@ export type HubMessage =
        * Number of the page
        */
       readonly visit: number
+    }
+  | {
+      /**
+       * Which message it is
+       */
+      readonly type: 'record'
+
+      /**
+       * Number of the page
+       */
+      readonly visit: number
+
+      /**
+       * How long to record for
+       */
+      readonly seconds: number
     }

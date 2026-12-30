@@ -95,9 +95,11 @@ export class Fleet {
       ),
     )
 
-    return ConnectionOrder.find<PlacedConnection>(rows, search)
-      .toSorted(ConnectionOrder.by(column))
-      .slice(0, Fleet.rows)
+    return ConnectionOrder.first<PlacedConnection>(
+      ConnectionOrder.find<PlacedConnection>(rows, search),
+      column,
+      Fleet.rows,
+    )
   }
 
   /**

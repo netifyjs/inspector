@@ -1,6 +1,7 @@
 import type {
   Channel,
   ConnectionProbe,
+  ConnectionSource,
   DatagramChannel,
   ListenerProbe,
   ProbedBytes,
@@ -16,6 +17,7 @@ import type {
   InspectedBytes,
   InspectedConnection,
   InspectedConnections,
+  InspectedEnding,
   InspectedFocus,
   InspectedThread,
   InspectedTraffic,
@@ -29,6 +31,14 @@ import { ConnectionOrder } from '../order/index.ts'
  * Something that listens
  */
 export type Listener = ServerChannel | DatagramChannel
+
+/**
+ * Who a connection is and what went through it
+ */
+export type DescribedConnection = Pick<
+  InspectedEnding,
+  'name' | 'address' | 'transport' | 'server' | 'received' | 'sent'
+>
 
 /**
  * An open connection and what's behind it
@@ -91,6 +101,14 @@ export class ConnectionBook {
   private readonly namer: PlayerNamer | null
 
   /**
+   * Listeners nobody watches, up close
+   */
+  private readonly quiet: WeakMap<
+    Listener,
+    ListenerProbe<Channel> | ListenerProbe<ReliablePeer>
+  >
+
+  /**
    * Listeners up close
    */
   private readonly listeners: Map<
@@ -107,6 +125,26 @@ export class ConnectionBook {
    * Open connections by number
    */
   private entries: Map<number, BookEntry>
+
+  /**
+   * How each of them is doing
+   */
+  private rows: readonly InspectedConnection[]
+
+  /**
+   * Struggling ones, worst first
+   */
+  private struggling: readonly SlowConnection[]
+
+  /**
+   * Lists made since the last look, by search and column
+   */
+  private readonly lists: Map<string, InspectedConnections>
+
+  /**
+   * Connections seen up close since the last look
+   */
+  private readonly focused: Map<number, InspectedFocus>
 
   /**
    * Threads that hold them
@@ -130,6 +168,11 @@ export class ConnectionBook {
   public constructor(targets: InspectorTargets, namer: PlayerNamer | null) {
     this.targets = targets
     this.namer = namer
+    this.quiet = new WeakMap<
+      Listener,
+      ListenerProbe<Channel> | ListenerProbe<ReliablePeer>
+    >()
+
     this.listeners = new Map<
       Listener,
       ListenerProbe<Channel> | ListenerProbe<ReliablePeer>
@@ -137,6 +180,10 @@ export class ConnectionBook {
 
     this.readers = new Map<number, number>()
     this.entries = new Map<number, BookEntry>()
+    this.rows = []
+    this.struggling = []
+    this.lists = new Map<string, InspectedConnections>()
+    this.focused = new Map<number, InspectedFocus>()
     this.holders = []
     this.numbers = new Map<Session, number>()
     this.since = performance.now()
@@ -152,6 +199,10 @@ export class ConnectionBook {
     this.entries = new Map<number, BookEntry>()
     this.numbers = new Map<Session, number>()
 
+    this.lists.clear()
+    this.focused.clear()
+
+    const rows: InspectedConnection[] = []
     const threads: InspectedThread[] = []
     const worlds = this.targets.watchers()
     for (const listener of this.targets.listeners) {
@@ -173,24 +224,24 @@ export class ConnectionBook {
         const name =
           session === null ? read.name : (this.called(session) ?? read.name)
 
-        this.entries.set(connection.id, {
-          probe: connection,
-          session,
-          row: {
-            ...read,
-            total: totalReceived + totalSent,
-            name: name ?? (read.address === '' ? label : read.address),
-            isNamed: name !== null,
-            server: label,
-            world: session === null ? null : (worlds.get(session) ?? null),
-          },
-        })
+        const row = {
+          ...read,
+          total: totalReceived + totalSent,
+          name: name ?? (read.address === '' ? label : read.address),
+          isNamed: name !== null,
+          server: label,
+          world: session === null ? null : (worlds.get(session) ?? null),
+        }
 
+        rows.push(row)
+        this.entries.set(connection.id, { probe: connection, session, row })
         if (session !== null) this.numbers.set(session, connection.id)
       }
     }
 
     this.holders = threads
+    this.rows = rows
+    this.struggling = ConnectionBook.slow(rows)
     for (const [listener, probe] of this.listeners) {
       if (this.targets.listeners.has(listener)) continue
 
@@ -207,8 +258,69 @@ export class ConnectionBook {
     this.listeners.clear()
     this.readers.clear()
     this.entries.clear()
+    this.rows = []
+    this.struggling = []
+    this.lists.clear()
+    this.focused.clear()
     this.holders = []
     this.numbers.clear()
+  }
+
+  /**
+   * Who one connection is, or null if no server took it
+   * @param source the connection
+   */
+  public describe(source: ConnectionSource): DescribedConnection | null {
+    for (const listener of this.targets.listeners) {
+      const probe = this.probeOf(listener)
+      const read = probe.describe(source)
+      if (read === null) continue
+
+      const server = ConnectionBook.labelOf(probe)
+      const session = this.targets.serverOf(listener)?.sessionOf(source) ?? null
+      const name = session === null ? null : this.called(session)
+      return {
+        name:
+          name ?? read.name ?? (read.address === '' ? server : read.address),
+        address: read.address,
+        transport: read.transport,
+        server,
+        received: read.totalReceived,
+        sent: read.totalSent,
+      }
+    }
+
+    return null
+  }
+
+  /**
+   * How many connections are open
+   */
+  public count(): number {
+    let count = 0
+    for (const listener of this.targets.listeners) {
+      count +=
+        'connections' in listener
+          ? listener.connections
+          : this.probeOf(listener).count()
+    }
+
+    return count
+  }
+
+  /**
+   * A listener up close, without keeping it
+   * @param listener the listener
+   */
+  private probeOf(
+    listener: Listener,
+  ): ListenerProbe<Channel> | ListenerProbe<ReliablePeer> {
+    const known = this.listeners.get(listener) ?? this.quiet.get(listener)
+    if (known !== undefined) return known
+
+    const probe = listener.probe()
+    this.quiet.set(listener, probe)
+    return probe
   }
 
   /**
@@ -282,20 +394,11 @@ export class ConnectionBook {
     const entry = this.find(id)
     if (entry === null) return null
 
-    const { probe, row, session } = entry
-    return {
-      connection: row,
-      hasPackets: session !== null,
-      handlers: probe.handlers(),
-      bytes: probe.bytes.map(
-        ({ start, ...rest }: ProbedBytes): InspectedBytes => ({
-          ...rest,
-          text: Excerpt.text(start),
-          hex: Excerpt.hex(start),
-          isCut: rest.size > start.length,
-        }),
-      ),
-    }
+    const known =
+      this.focused.get(entry.row.id) ?? ConnectionBook.closeUp(entry)
+
+    this.focused.set(entry.row.id, known)
+    return known
   }
 
   /**
@@ -304,19 +407,20 @@ export class ConnectionBook {
    * @param column what they're sorted by
    */
   public list(search: string, column: ConnectionColumn): InspectedConnections {
-    const rows = [...this.entries.values()].map(
-      ({ row }: BookEntry): InspectedConnection => row,
-    )
+    const key = `${column} ${search}`
+    const known = this.lists.get(key)
+    if (known !== undefined) return known
 
-    const found = ConnectionOrder.find<InspectedConnection>(rows, search)
-
-    return {
+    const { most } = ConnectionBook
+    const found = ConnectionOrder.find<InspectedConnection>(this.rows, search)
+    const list = {
       found: found.length,
-      rows: found
-        .toSorted(ConnectionOrder.by(column))
-        .slice(0, ConnectionBook.most),
-      slow: ConnectionBook.slow(rows),
+      rows: ConnectionOrder.first<InspectedConnection>(found, column, most),
+      slow: this.struggling,
     }
+
+    this.lists.set(key, list)
+    return list
   }
 
   /**
@@ -324,7 +428,7 @@ export class ConnectionBook {
    */
   public traffic(): InspectedTraffic {
     const sum = { tcp: 0, websocket: 0, udp: 0, received: 0, sent: 0 }
-    for (const { row } of this.entries.values()) {
+    for (const row of this.rows) {
       sum[row.transport === 'unix' ? 'tcp' : row.transport] += 1
       sum.received += row.received
       sum.sent += row.sent
@@ -350,27 +454,51 @@ export class ConnectionBook {
   }
 
   /**
+   * A connection with its handlers and bytes
+   * @param entry the connection
+   */
+  private static closeUp({ probe, row, session }: BookEntry): InspectedFocus {
+    return {
+      connection: row,
+      hasPackets: session !== null,
+      handlers: probe.handlers(),
+      bytes: probe.bytes.map(
+        ({ start, ...rest }: ProbedBytes): InspectedBytes => ({
+          ...rest,
+          text: Excerpt.text(start),
+          hex: Excerpt.hex(start),
+          isCut: rest.size > start.length,
+        }),
+      ),
+    }
+  }
+
+  /**
    * Connections with a bad time, worst first
    * @param rows every connection
    */
   private static slow(
     rows: readonly InspectedConnection[],
   ): readonly SlowConnection[] {
-    return rows
-      .flatMap((row: InspectedConnection): SlowConnection[] => {
-        const { transport, waiting, rtt } = row
-        const most =
-          transport === 'udp' && rtt !== null
-            ? ConnectionBook.queue
-            : ConnectionBook.backlog
+    const slow: SlowConnection[] = []
+    for (const row of rows) {
+      const { transport, waiting, rtt } = row
+      const most =
+        transport === 'udp' && rtt !== null
+          ? ConnectionBook.queue
+          : ConnectionBook.backlog
 
-        const isBehind = waiting > most
-        return isBehind || (rtt ?? 0) > ConnectionBook.far
-          ? [{ ...row, isBehind }]
-          : []
-      })
-      .toSorted(ConnectionOrder.by('waiting'))
-      .slice(0, ConnectionBook.few)
+      const isBehind = waiting > most
+      if (isBehind || (rtt ?? 0) > ConnectionBook.far) {
+        slow.push({ ...row, isBehind })
+      }
+    }
+
+    return ConnectionOrder.first<SlowConnection>(
+      slow,
+      'waiting',
+      ConnectionBook.few,
+    )
   }
 
   /**

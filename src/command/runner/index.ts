@@ -1,13 +1,19 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { RuntimePreload } from '@netifyjs/netify'
+import { RuntimePreload, type RuntimeTlsOptions } from '@netifyjs/netify'
 
 import { AgentSettings } from '../../agent/index.ts'
+import { TokenKeys } from '../../keys/index.ts'
 import { Inspector } from '../../service/index.ts'
-import type { CommandOptions } from '../arguments/index.ts'
+import {
+  type CertificateFiles,
+  CommandArguments,
+  type CommandOptions,
+} from '../arguments/index.ts'
 
 /**
  * Runs a server with the page in it
@@ -58,6 +64,7 @@ export class ServerRunner {
       stdio: 'inherit',
       env: {
         ...process.env,
+        [CommandArguments.variable]: undefined,
         [AgentSettings.variable]: AgentSettings.write(entrance),
         [RuntimePreload.variable]: fileURLToPath(ServerRunner.agent),
       },
@@ -65,7 +72,10 @@ export class ServerRunner {
 
     ServerRunner.pass(child)
     try {
-      return await ServerRunner.wait(child)
+      const code = await ServerRunner.wait(child)
+      if (page !== null) await ServerRunner.linger(code)
+
+      return code
     } finally {
       page?.close()
     }
@@ -94,19 +104,19 @@ export class ServerRunner {
    * Opens the page on the first free port
    */
   private async open(): Promise<Inspector> {
-    const { port, hostname, token, agents } = this.options.page
+    const { port, hostname, token, agents, tls } = this.options.page
+    const certificate = tls === null ? {} : { tls: ServerRunner.load(tls) }
     for (let next = port; ; next++) {
       try {
         const page = await Inspector.listen({
           port: next,
           hostname,
+          ...certificate,
           ...(token === null ? {} : { token }),
           ...(agents === null ? {} : { agents }),
         })
 
-        const query =
-          token === null ? '' : `?token=${encodeURIComponent(token)}`
-
+        const query = token === null ? '' : `?token=${TokenKeys.page(token)}`
         ServerRunner.say(`Inspector is on ${page.url}${query}`)
         setTimeout((): void => {
           if (!page.hasFound)
@@ -123,6 +133,18 @@ export class ServerRunner {
 
         throw error
       }
+    }
+  }
+
+  /**
+   * Reads a certificate and its key
+   * @param files where they are
+   */
+  private static load({ cert, key }: CertificateFiles): RuntimeTlsOptions {
+    try {
+      return { cert: readFileSync(cert), key: readFileSync(key) }
+    } catch (cause) {
+      throw new Error('Certificate or key is not readable', { cause })
     }
   }
 
@@ -154,6 +176,28 @@ export class ServerRunner {
       child.on('error', reject)
       child.on('exit', (code: number | null, signal): void => {
         resolve(code ?? 128 + (signal === null ? 0 : constants.signals[signal]))
+      })
+    })
+  }
+
+  /**
+   * Keeps the page up after a crash until Ctrl+C, in a terminal
+   * @param code what the server ended with
+   */
+  private static linger(code: number): Promise<void> {
+    if (code === 0 || code > 128 || !process.stdin.isTTY) {
+      return Promise.resolve()
+    }
+
+    ServerRunner.say(
+      `Server stopped with code ${String(code)}, Ctrl+C closes the page`,
+    )
+
+    return new Promise<void>((resolve: () => void): void => {
+      const timer = setInterval((): void => undefined, 60_000)
+      process.once('SIGINT', (): void => {
+        clearInterval(timer)
+        resolve()
       })
     })
   }

@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto'
 
-import type { DatagramChannel, ServerChannel } from '@netifyjs/netify'
+import type {
+  DatagramChannel,
+  RuntimeTlsOptions,
+  ServerChannel,
+} from '@netifyjs/netify'
+
 import type { PlayerNamer, ProtocolServer, SyncWorld } from '@netifyjs/protocol'
 
 import { InspectorAccess } from '../access/index.ts'
@@ -8,8 +13,11 @@ import type { AgentOptions } from '../agent/settings/index.ts'
 import { InspectorAgent } from '../agent/service/index.ts'
 import { AgentDoor } from '../door/index.ts'
 import { Hub } from '../hub/index.ts'
+import { TokenKeys } from '../keys/index.ts'
 import type {
   InspectedProcess,
+  ProcessNews,
+  ProcessProfile,
   ProcessReport,
   ProcessRequest,
 } from '../report/index.ts'
@@ -38,6 +46,11 @@ export type InspectorOptions = {
    * Port where servers on other machines join, none by default
    */
   readonly agents?: number
+
+  /**
+   * Certificate and key to serve the page over HTTPS, none by default
+   */
+  readonly tls?: RuntimeTlsOptions
 
   /**
    * What to call a session, nameOf on the server by default
@@ -111,11 +124,19 @@ export class Inspector {
     this.own = null
     this.agent = new InspectorAgent(
       {
-        report: (visit: number, report: ProcessReport): void => {
-          if (this.own !== null) hub.deliver(this.own, visit, report)
+        report: (visits: readonly number[], report: ProcessReport): void => {
+          if (this.own !== null) hub.deliver(this.own, visits, report)
         },
+        isBacked: (): boolean => false,
         describe: (process: InspectedProcess): void => {
           if (this.own !== null) hub.update(this.own, process)
+        },
+        tell: (news: ProcessNews): void => {
+          if (this.own !== null) hub.tell(this.own, news)
+        },
+        crash: (): void => undefined,
+        recorded: (visit: number, profile: ProcessProfile): void => {
+          if (this.own !== null) hub.recorded(this.own, visit, profile)
         },
       },
       namer,
@@ -127,7 +148,7 @@ export class Inspector {
    * @param options where it is and who may see it
    */
   public static async listen(options: InspectorOptions): Promise<Inspector> {
-    const { port, agents, token = null, name = null } = options
+    const { port, agents, token = null, name = null, tls = null } = options
     const { hostname = Inspector.hostname } = options
     if (agents !== undefined && token === null) {
       throw new Error('Token is missing')
@@ -135,11 +156,11 @@ export class Inspector {
 
     const access = InspectorAccess.of(hostname, token)
     const hub = new Hub()
-    const pages = await PageServer.open(hub, access, hostname, port)
+    const pages = await PageServer.open(hub, access, hostname, port, tls)
     const secret =
       agents === undefined || token === null
         ? randomBytes(32).toString('hex')
-        : token
+        : TokenKeys.agents(token)
 
     try {
       const host =
@@ -218,6 +239,7 @@ export class Inspector {
     this.pages.close()
     this.door.close()
     this.agent.end()
+    this.agent.stop()
   }
 
   /**
@@ -238,9 +260,13 @@ export class Inspector {
           agent.leave(visit)
         })
       },
+      record: (visit: number, seconds: number): void => {
+        void agent.record(visit, seconds)
+      },
     }
 
     this.own = this.hub.join(agent.process, channel)
+    agent.start()
   }
 
   /**

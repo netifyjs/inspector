@@ -140,7 +140,10 @@ test('keeps going without an inspector and says why once', async () => {
 
   new AgentLine({ ...inspector.entrance, secret: 'wrong' }, say).open()
   await until((): boolean => said.length === 1)
-  expect(said).toEqual(['Inspector turned this process away'])
+  expect(said).toEqual([
+    'Inspector turned this process away, its token or version is different',
+  ])
+
   expect(inspector.hasFound).toBe(false)
 
   const { hostname, port } = inspector.entrance

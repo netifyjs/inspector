@@ -14,6 +14,7 @@ import {
 import { useInspector } from '../../stores/inspector/index.ts'
 import { Amount } from '../../utils/amount/index.ts'
 import { WorldMap } from '../../utils/map/index.ts'
+import { Repaint } from '../../utils/repaint/index.ts'
 import { MapShape } from '../../utils/shape/index.ts'
 import Entity from '../entity/index.vue'
 
@@ -73,7 +74,8 @@ const legend = computed<readonly Entry[]>(() => {
   const counts = new Map<number, number>()
   const followed = new Set<number>()
   for (let index = 0; index < places.length; index += 4) {
-    const [id = 0, kind = 0] = places.slice(index, index + 2)
+    const id = places[index] ?? 0
+    const kind = places[index + 1] ?? 0
     counts.set(kind, (counts.get(kind) ?? 0) + 1)
     if (owners.value.has(id)) followed.add(kind)
   }
@@ -89,12 +91,19 @@ const legend = computed<readonly Entry[]>(() => {
 })
 
 let map: WorldMap | null = null
-let request = 0
+let repaint: Repaint | null = null
+let request: number | null = null
 let moved = false
 
+const plan = (): void => {
+  request ??= requestAnimationFrame(draw)
+}
+
 const draw = (): void => {
-  request = requestAnimationFrame(draw)
-  map?.draw({
+  request = null
+  if (map === null) return
+
+  map.draw({
     picked: entity.value,
     hovered: hovered.value,
     player: picked.value?.name ?? null,
@@ -102,6 +111,8 @@ const draw = (): void => {
     hidden: hidden.value,
     name: inspector.nameOf,
   })
+
+  if (map.isMoving) plan()
 }
 
 const toggle = (kind: number): void => {
@@ -123,6 +134,7 @@ const follow = (event: PointerEvent): void => {
 
   if (Math.hypot(event.movementX, event.movementY) > 0) moved = true
   map?.drag(event.movementX, event.movementY)
+  plan()
 }
 
 const pick = (event: MouseEvent): void => {
@@ -136,6 +148,17 @@ const pick = (event: MouseEvent): void => {
 
 const zoom = (event: WheelEvent): void => {
   map?.zoomAt(Math.exp(-event.deltaY / 400), event.offsetX, event.offsetY)
+  plan()
+}
+
+const step = (factor: number): void => {
+  map?.zoom(factor)
+  plan()
+}
+
+const reset = (): void => {
+  map?.reset()
+  plan()
 }
 
 onMounted((): void => {
@@ -143,11 +166,14 @@ onMounted((): void => {
 
   map = new WorldMap(canvas.value)
   map.start(inspector.kinds.keys())
-  draw()
+  repaint = new Repaint(canvas.value, plan)
+  if (live.value !== null) map.show(live.value)
+  plan()
 })
 
 onBeforeUnmount((): void => {
-  cancelAnimationFrame(request)
+  if (request !== null) cancelAnimationFrame(request)
+  repaint?.end()
 })
 
 watch(
@@ -155,12 +181,16 @@ watch(
   (): void => {
     hidden.value = new Set<number>()
     map?.start(inspector.kinds.keys())
+    plan()
   },
 )
 
 watch(live, (world: ProbedWorld | null): void => {
   if (world !== null) map?.show(world)
+  plan()
 })
+
+watch([entity, hovered, hidden, picked, owners], plan)
 </script>
 
 <template>
@@ -188,13 +218,13 @@ watch(live, (world: ProbedWorld | null): void => {
         </li>
       </ul>
       <div class="zoom" role="group" aria-label="Zoom">
-        <button type="button" aria-label="Closer" @click="map?.zoom(1.5)">
+        <button type="button" aria-label="Closer" @click="step(1.5)">
           <Plus :size="15" />
         </button>
-        <button type="button" aria-label="Further" @click="map?.zoom(1 / 1.5)">
+        <button type="button" aria-label="Further" @click="step(1 / 1.5)">
           <Minus :size="15" />
         </button>
-        <button type="button" aria-label="Whole world" @click="map?.reset()">
+        <button type="button" aria-label="Whole world" @click="reset">
           <Maximize :size="14" />
         </button>
       </div>

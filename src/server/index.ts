@@ -1,5 +1,6 @@
 import {
   Runtime,
+  type RuntimeTlsOptions,
   type RuntimeWebSocket,
   type RuntimeWebSocketServer,
 } from '@netifyjs/netify'
@@ -8,6 +9,7 @@ import type { InspectorAccess } from '../access/index.ts'
 import { PageFiles } from '../files/index.ts'
 import type { Hub } from '../hub/index.ts'
 import type { InspectorReport } from '../report/index.ts'
+import { PageReply } from '../reply/index.ts'
 import { RequestReader } from '../request/index.ts'
 
 /**
@@ -31,6 +33,14 @@ export class PageServer {
   private static readonly backlog: number = 1024 * 1024
 
   /**
+   * Methods that only read
+   */
+  private static readonly methods: ReadonlySet<string> = new Set<string>([
+    'GET',
+    'HEAD',
+  ])
+
+  /**
    * Brings pages and processes together
    */
   private readonly hub: Hub
@@ -51,20 +61,43 @@ export class PageServer {
   private readonly visits: Map<RuntimeWebSocket, number>
 
   /**
+   * Certificate for HTTPS, or null
+   */
+  private readonly tls: RuntimeTlsOptions | null
+
+  /**
    * Serves the page, or null
    */
   private server: RuntimeWebSocketServer | null
 
   /**
+   * Last message that went out, or null
+   */
+  private said: InspectorReport | null
+
+  /**
+   * Its text
+   */
+  private text: string
+
+  /**
    * @param hub brings pages and processes together
    * @param access who may see the page
+   * @param tls certificate for HTTPS, or null
    */
-  private constructor(hub: Hub, access: InspectorAccess) {
+  private constructor(
+    hub: Hub,
+    access: InspectorAccess,
+    tls: RuntimeTlsOptions | null,
+  ) {
     this.hub = hub
     this.access = access
     this.files = PageFiles.load()
     this.visits = new Map<RuntimeWebSocket, number>()
+    this.tls = tls
     this.server = null
+    this.said = null
+    this.text = ''
   }
 
   /**
@@ -73,14 +106,16 @@ export class PageServer {
    * @param access who may see the page
    * @param hostname interface to bind
    * @param port port to bind, or 0 for a free one
+   * @param tls certificate for HTTPS, or null
    */
   public static async open(
     hub: Hub,
     access: InspectorAccess,
     hostname: string,
     port: number,
+    tls: RuntimeTlsOptions | null = null,
   ): Promise<PageServer> {
-    const server = new PageServer(hub, access)
+    const server = new PageServer(hub, access, tls)
     await server.listen(hostname, port)
     return server
   }
@@ -92,7 +127,8 @@ export class PageServer {
     const { hostname = '', port = 0 } = this.server ?? {}
     const host = hostname.includes(':') ? `[${hostname}]` : hostname
 
-    return `http://${host}:${String(port)}/`
+    const scheme = this.tls === null ? 'http' : 'https'
+    return `${scheme}://${host}:${String(port)}/`
   }
 
   /**
@@ -114,6 +150,7 @@ export class PageServer {
     this.server = await Runtime.current.serveWebSocket({
       hostname,
       port,
+      ...(this.tls === null ? {} : { tls: this.tls }),
       fetch: (
         request: Request,
         server: RuntimeWebSocketServer,
@@ -152,25 +189,20 @@ export class PageServer {
     request: Request,
     server: RuntimeWebSocketServer,
   ): Response | undefined {
+    if (!PageServer.methods.has(request.method)) return PageReply.readOnly()
+
     const url = new URL(request.url)
-    const admission = this.access.admit(url)
+    const admission = this.access.admit(request, url)
     if (admission !== null) return admission
-    if (!this.access.allows(request, url)) {
-      return new Response('Not allowed', { status: 403 })
-    }
+    if (!this.access.allows(request, url)) return PageReply.refusal()
 
     if (url.pathname !== '/live') return this.files.respond(url.pathname)
-    if (!this.access.owns(request, url)) {
-      return new Response('Not allowed', { status: 403 })
-    }
-
-    if (this.visits.size >= PageServer.crowd) {
-      return new Response('Too many pages are open', { status: 503 })
-    }
+    if (!this.access.owns(request, url)) return PageReply.refusal()
+    if (this.visits.size >= PageServer.crowd) return PageReply.full()
 
     return server.upgrade(request, { data: null })
       ? undefined
-      : new Response('Upgrade needed', { status: 426 })
+      : PageReply.upgrade()
   }
 
   /**
@@ -182,10 +214,23 @@ export class PageServer {
       const isLive = report.type === 'note' && report.report.type === 'live'
       if (isLive && socket.getBufferedAmount() > PageServer.backlog) return
 
-      socket.sendText(JSON.stringify(report))
+      socket.sendText(this.write(report))
     })
 
     this.visits.set(socket, visit)
+  }
+
+  /**
+   * Text of a message, written once for every page
+   * @param report the message
+   */
+  private write(report: InspectorReport): string {
+    if (report !== this.said) {
+      this.said = report
+      this.text = JSON.stringify(report)
+    }
+
+    return this.text
   }
 
   /**
@@ -194,14 +239,23 @@ export class PageServer {
    * @param message what it sent
    */
   private hear(socket: RuntimeWebSocket, message: string | Uint8Array): void {
-    const request =
-      typeof message === 'string' ? RequestReader.read(message) : null
+    const visit = this.visits.get(socket)
+    const text = typeof message === 'string' ? message : ''
+    const recording = RequestReader.record(text)
+    if (recording !== null) {
+      if (visit !== undefined) {
+        this.hub.record(visit, recording.record, recording.seconds)
+      }
+
+      return
+    }
+
+    const request = RequestReader.read(text)
     if (request === null) {
       socket.close(1008, 'Request is invalid')
       return
     }
 
-    const visit = this.visits.get(socket)
     if (visit !== undefined) this.hub.want(visit, request)
   }
 

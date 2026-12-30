@@ -1,6 +1,7 @@
 import type {
   InspectorReport,
   InspectorRequest,
+  RecordRequest,
 } from '../../../../src/report/index.ts'
 
 /**
@@ -40,7 +41,10 @@ export class Connection {
    * Connects, and again each time the server comes back
    */
   public open(): void {
-    const socket = new WebSocket(`ws://${location.host}/live`)
+    const socket = new WebSocket(
+      `${location.origin.replace(/^http/, 'ws')}/live`,
+    )
+
     this.socket = socket
     socket.addEventListener('open', (): void => {
       this.change(true)
@@ -63,8 +67,24 @@ export class Connection {
    * @param request what to show
    */
   public ask(request: InspectorRequest): void {
+    this.send(request)
+  }
+
+  /**
+   * Asks for a recording
+   * @param request which process and how long
+   */
+  public record(request: RecordRequest): void {
+    this.send(request)
+  }
+
+  /**
+   * Sends something if it's connected
+   * @param message what to send
+   */
+  private send(message: InspectorRequest | RecordRequest): void {
     if (this.socket?.readyState !== WebSocket.OPEN) return
 
-    this.socket.send(JSON.stringify(request))
+    this.socket.send(JSON.stringify(message))
   }
 }

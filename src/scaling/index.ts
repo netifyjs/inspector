@@ -318,14 +318,14 @@ export type InspectedScaling = {
  */
 export class ScalingGauge {
   /**
-   * Totals at the last reading by owner and name
+   * Totals at the last reading by what they count
    */
-  private totals: Map<object, Map<string, number>>
+  private totals: Map<string, number>
 
   /**
    * Totals of this reading
    */
-  private fresh: Map<object, Map<string, number>>
+  private fresh: Map<string, number>
 
   /**
    * Moment of the last reading
@@ -341,8 +341,8 @@ export class ScalingGauge {
    * Starts from now
    */
   public constructor() {
-    this.totals = new Map<object, Map<string, number>>()
-    this.fresh = new Map<object, Map<string, number>>()
+    this.totals = new Map<string, number>()
+    this.fresh = new Map<string, number>()
     this.since = performance.now()
     this.scale = 1
   }
@@ -355,30 +355,38 @@ export class ScalingGauge {
     const now = performance.now()
     this.scale = 1000 / Math.max(1, now - this.since)
     this.since = now
-    this.fresh = new Map<object, Map<string, number>>()
+    this.fresh = new Map<string, number>()
 
     const scaling: InspectedScaling = {
-      clusters: [...targets.clusters].map(
-        (cluster: Cluster): InspectedCluster => ScalingGauge.cluster(cluster),
+      clusters: targets.clusters.entries.flatMap(
+        ([, cluster]: readonly [number, Cluster]): InspectedCluster[] =>
+          cluster.isRunning ? [ScalingGauge.cluster(cluster)] : [],
       ),
-      groups: [...targets.groups].map((group: WorkerGroup): InspectedGroup => ({
-        size: group.size,
-        ...group.stats,
-      })),
-      links: [...targets.links].map((link: ShardLink): InspectedLink =>
-        this.link(link),
+      groups: targets.groups.entries.flatMap(
+        ([, group]: readonly [number, WorkerGroup]): InspectedGroup[] =>
+          group.isRunning ? [{ size: group.size, ...group.stats }] : [],
       ),
-      slots: [...targets.slots].map((slots: ShardSlots): InspectedSlots =>
-        ScalingGauge.slots(slots),
+      links: targets.links.entries.map(
+        ([id, link]: readonly [number, ShardLink]): InspectedLink =>
+          this.link(`link ${String(id)}`, link),
       ),
-      routers: [...targets.routers].map(
-        (router: ShardRouter): InspectedRouter => this.router(router),
+      slots: targets.slots.entries.map(
+        ([, slots]: readonly [number, ShardSlots]): InspectedSlots =>
+          ScalingGauge.slots(slots),
       ),
-      gateways: [...targets.gateways].map(
-        (gateway: Gateway): InspectedGateway => this.gateway(gateway),
+      routers: targets.routers.entries.map(
+        ([id, router]: readonly [number, ShardRouter]): InspectedRouter =>
+          this.router(`router ${String(id)}`, router),
       ),
-      pools: [...targets.pools].map(
-        (pool: WorkerPool<unknown, unknown>): InspectedPool => this.pool(pool),
+      gateways: targets.gateways.entries.map(
+        ([id, gateway]: readonly [number, Gateway]): InspectedGateway =>
+          this.gateway(`gateway ${String(id)}`, gateway),
+      ),
+      pools: targets.pools.entries.map(
+        ([id, pool]: readonly [
+          number,
+          WorkerPool<unknown, unknown>,
+        ]): InspectedPool => this.pool(`pool ${String(id)}`, pool),
       ),
     }
 
@@ -388,27 +396,28 @@ export class ScalingGauge {
 
   /**
    * Reads a link
+   * @param key tells it apart from the others
    * @param link the link
    */
-  private link(link: ShardLink): InspectedLink {
+  private link(key: string, link: ShardLink): InspectedLink {
     const { stats, members } = link
 
     return {
       shard: link.id,
       members: members.ids,
       isFenced: members.isFenced,
-      sent: this.rate(link, 'sent', stats.sent),
-      received: this.rate(link, 'received', stats.received),
-      requests: this.rate(link, 'requests', stats.requests),
-      failures: this.rate(link, 'failures', stats.failures),
-      shed: this.rate(link, 'shed', stats.shed),
+      sent: this.rate(key, 'sent', stats.sent),
+      received: this.rate(key, 'received', stats.received),
+      requests: this.rate(key, 'requests', stats.requests),
+      failures: this.rate(key, 'failures', stats.failures),
+      shed: this.rate(key, 'shed', stats.shed),
       departing: stats.departing,
       moved: stats.claimed,
       expired: stats.expired,
       connections: members.connections.map(
         (one: ShardConnection): ShardConnection => ({
           ...one,
-          bytes: this.rate(link, `to ${String(one.shard)}`, one.bytes),
+          bytes: this.rate(key, `to ${String(one.shard)}`, one.bytes),
         }),
       ),
     }
@@ -416,67 +425,69 @@ export class ScalingGauge {
 
   /**
    * Reads a router
+   * @param key tells it apart from the others
    * @param router the router
    */
-  private router(router: ShardRouter): InspectedRouter {
+  private router(key: string, router: ShardRouter): InspectedRouter {
     const { stats } = router
 
     return {
-      asked: this.rate(router, 'asked', stats.asked),
-      answered: this.rate(router, 'answered', stats.answered),
-      retries: this.rate(router, 'retries', stats.retries),
-      failures: this.rate(router, 'failures', stats.failures),
-      sent: this.rate(router, 'sent', stats.sent),
-      received: this.rate(router, 'received', stats.received),
-      dropped: this.rate(router, 'dropped', stats.dropped),
+      asked: this.rate(key, 'asked', stats.asked),
+      answered: this.rate(key, 'answered', stats.answered),
+      retries: this.rate(key, 'retries', stats.retries),
+      failures: this.rate(key, 'failures', stats.failures),
+      sent: this.rate(key, 'sent', stats.sent),
+      received: this.rate(key, 'received', stats.received),
+      dropped: this.rate(key, 'dropped', stats.dropped),
       held: stats.held,
-      scattered: this.rate(router, 'scattered', stats.scattered),
+      scattered: this.rate(key, 'scattered', stats.scattered),
     }
   }
 
   /**
    * Reads a gateway
+   * @param key tells it apart from the others
    * @param gateway the gateway
    */
-  private gateway(gateway: Gateway): InspectedGateway {
+  private gateway(key: string, gateway: Gateway): InspectedGateway {
     const { topics, channels, published, delivered, dropped } = gateway.stats
 
     return {
       topics,
       channels,
-      published: this.rate(gateway, 'published', published),
-      delivered: this.rate(gateway, 'delivered', delivered),
-      dropped: this.rate(gateway, 'dropped', dropped),
+      published: this.rate(key, 'published', published),
+      delivered: this.rate(key, 'delivered', delivered),
+      dropped: this.rate(key, 'dropped', dropped),
     }
   }
 
   /**
    * Reads a pool
+   * @param key tells it apart from the others
    * @param pool the pool
    */
-  private pool(pool: WorkerPool<unknown, unknown>): InspectedPool {
+  private pool(key: string, pool: WorkerPool<unknown, unknown>): InspectedPool {
     const { stats, isFull } = pool
 
     return {
       ...stats,
       isFull,
-      completed: this.rate(pool, 'completed', stats.completed),
-      failed: this.rate(pool, 'failed', stats.failed),
+      completed: this.rate(key, 'completed', stats.completed),
+      failed: this.rate(key, 'failed', stats.failed),
     }
   }
 
   /**
    * How much a total grew in a second
-   * @param owner what it's counted on
+   * @param key what it's counted on
    * @param name which total it is
    * @param total what it is now
    */
-  private rate(owner: object, name: string, total: number): number {
-    const totals = this.fresh.get(owner) ?? new Map<string, number>()
-    totals.set(name, total)
-    this.fresh.set(owner, totals)
+  private rate(key: string, name: string, total: number): number {
+    const place = `${key} ${name}`
+    this.fresh.set(place, total)
 
-    const last = this.totals.get(owner)?.get(name) ?? total
+    const last = this.totals.get(place) ?? total
     return (total < last ? total : total - last) * this.scale
   }
 

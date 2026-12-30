@@ -1,28 +1,55 @@
 import type {
-  PlayerNamer,
-  ProbedPlayer,
+  ProbedPacket,
   ProtocolServer,
-  ServerProbe,
   Session,
   SyncWorld,
-  WorldProbe,
-  WorldPulse,
 } from '@netifyjs/protocol'
 
 import type { MoveLog } from '../agent/moves/index.ts'
 import type { ConnectionBook } from '../connections/book/index.ts'
-import { ProcessGauge } from '../gauge/index.ts'
+import type { LensPool } from '../lens/pool/index.ts'
+import type { PacketLens } from '../lens/packets/index.ts'
+import type { WorldLens } from '../lens/world/index.ts'
 import type {
   ConnectionColumn,
   InspectedMove,
-  InspectedPlayer,
-  InspectedView,
-  InspectedWorld,
+  InspectorLive,
+  InspectorStats,
   ProcessReport,
   ProcessRequest,
 } from '../report/index.ts'
-import { ScalingGauge } from '../scaling/index.ts'
 import type { InspectorTargets } from '../targets/index.ts'
+import type { InspectedTotals } from '../totals/index.ts'
+
+/**
+ * What the open pages share
+ */
+export type VisitTools = {
+  /**
+   * Everything there is to look at
+   */
+  readonly targets: InspectorTargets
+
+  /**
+   * Remembers who came from another shard
+   */
+  readonly log: MoveLog
+
+  /**
+   * Every connection in the process
+   */
+  readonly book: ConnectionBook
+
+  /**
+   * Watches worlds
+   */
+  readonly worlds: LensPool<SyncWorld, WorldLens>
+
+  /**
+   * Counts packets
+   */
+  readonly packets: LensPool<ProtocolServer, PacketLens>
+}
 
 /**
  * What one open page sees of this process
@@ -40,44 +67,14 @@ export class InspectorVisit {
   private readonly send: (report: ProcessReport) => void
 
   /**
-   * Everything there is to look at
+   * What it shares with other pages
    */
-  private readonly targets: InspectorTargets
-
-  /**
-   * Remembers who came from another shard
-   */
-  private readonly log: MoveLog
-
-  /**
-   * Every connection in the process
-   */
-  private readonly book: ConnectionBook
-
-  /**
-   * Names the sessions
-   */
-  private readonly namer: PlayerNamer
-
-  /**
-   * Reads how the process is doing
-   */
-  private readonly gauge: ProcessGauge
-
-  /**
-   * Reads how it works with others
-   */
-  private readonly scaling: ScalingGauge
-
-  /**
-   * Counts every world by name
-   */
-  private readonly pulses: Map<string, WorldPulse>
+  private readonly tools: VisitTools
 
   /**
    * Counts the packets of every server
    */
-  private readonly servers: Map<ProtocolServer, ServerProbe>
+  private readonly servers: Map<ProtocolServer, PacketLens>
 
   /**
    * Players who changed shards since the last numbers
@@ -85,14 +82,9 @@ export class InspectorVisit {
   private moves: InspectedMove[]
 
   /**
-   * World on show, or null
+   * Watches the world on show, or null
    */
-  private world: SyncWorld | null
-
-  /**
-   * Watches that world, or null
-   */
-  private probe: WorldProbe | null
+  private world: WorldLens | null
 
   /**
    * Number of the picked connection, or null
@@ -136,28 +128,14 @@ export class InspectorVisit {
 
   /**
    * @param send sends the page a message
-   * @param targets everything there is to look at
-   * @param log remembers who came from another shard
-   * @param book every connection in the process
+   * @param tools what it shares with other pages
    */
-  public constructor(
-    send: (report: ProcessReport) => void,
-    targets: InspectorTargets,
-    log: MoveLog,
-    book: ConnectionBook,
-  ) {
+  public constructor(send: (report: ProcessReport) => void, tools: VisitTools) {
     this.send = send
-    this.targets = targets
-    this.log = log
-    this.book = book
-    this.namer = (session: Session): string | null => book.nameOf(session)
-    this.gauge = new ProcessGauge()
-    this.scaling = new ScalingGauge()
-    this.pulses = new Map<string, WorldPulse>()
-    this.servers = new Map<ProtocolServer, ServerProbe>()
+    this.tools = tools
+    this.servers = new Map<ProtocolServer, PacketLens>()
     this.moves = []
     this.world = null
-    this.probe = null
     this.connection = null
     this.session = null
     this.tapped = null
@@ -172,24 +150,22 @@ export class InspectorVisit {
    * Checks what there is again and tells the page
    */
   public refresh(): void {
-    const { names } = this.targets
-    for (const [name, pulse] of this.pulses) {
-      pulse.end()
-      this.pulses.delete(name)
+    const { targets, packets } = this.tools
+    const listening = new Set<ProtocolServer>(targets.listening)
+    for (const [server, lens] of this.servers) {
+      if (listening.has(server)) continue
+
+      packets.give(lens)
+      this.servers.delete(server)
     }
 
-    for (const name of names) {
-      const world = this.targets.world(name)
-      if (world !== null) this.pulses.set(name, world.pulse())
-    }
-
-    for (const server of this.targets.listening) {
+    for (const server of listening) {
       if (this.servers.has(server)) continue
 
-      this.servers.set(server, server.probe(this.namer))
+      this.servers.set(server, packets.take(server, this.session))
     }
 
-    if (this.targets.nameOf(this.world) === null) this.show(null)
+    if (targets.nameOf(this.world?.target ?? null) === null) this.show(null)
     this.greet()
   }
 
@@ -203,7 +179,7 @@ export class InspectorVisit {
     this.token = request.token
     this.search = request.search
     this.column = request.column
-    const isNew = this.show(this.targets.world(request.world))
+    const isNew = this.show(this.tools.targets.world(request.world))
     if (request.connection !== this.connection) {
       this.connection = request.connection
       this.session = null
@@ -226,45 +202,44 @@ export class InspectorVisit {
   }
 
   /**
-   * Sends the world right now
+   * The world right now, or null
+   * @param round number of this look
    */
-  public sendLive(): void {
-    this.find()
-    if (this.probe === null) return
-
-    this.send({ type: 'live', world: this.probe.live(this.entity) })
+  public live(round: number): InspectorLive | null {
+    return this.world === null
+      ? null
+      : { type: 'live', world: this.world.live(round, this.entity) }
   }
 
   /**
-   * Sends the numbers for the last second
+   * Numbers for the last second
+   * @param round number of this look
+   * @param totals numbers every page gets
    */
-  public sendStats(): void {
-    const { moves, book } = this
+  public stats(round: number, totals: InspectedTotals): InspectorStats {
+    const { moves } = this
+    const { book } = this.tools
     this.moves = []
     this.aim()
-    this.send({
+    return {
       type: 'stats',
-      server: this.gauge.read(book.traffic()),
-      worlds: this.worlds(),
-      world: this.view(),
+      ...totals,
+      world: this.world?.view(round) ?? null,
       connections: book.list(this.search, this.column),
-      threads: book.threads,
       focus: book.focus(this.connection),
-      packets: [...this.servers.values()].flatMap((server: ServerProbe) =>
-        server.packets(this.packet),
+      packets: [...this.servers.values()].flatMap(
+        (lens: PacketLens): readonly ProbedPacket[] =>
+          lens.read(round, this.packet),
       ),
-      scaling: this.scaling.read(this.targets),
       moves,
-    })
+    }
   }
 
   /**
    * Stops watching
    */
   public end(): void {
-    for (const pulse of this.pulses.values()) pulse.end()
-    for (const server of this.servers.values()) server.end()
-    this.pulses.clear()
+    for (const lens of this.servers.values()) this.tools.packets.give(lens)
     this.servers.clear()
     this.listen(null)
     this.show(null)
@@ -273,16 +248,17 @@ export class InspectorVisit {
   /**
    * Looks for the player with the ticket
    */
-  private find(): void {
+  public find(): void {
     if (this.token === null) return
 
-    const session = this.log.find(this.token)
-    const number = session === null ? null : this.book.numberOf(session)
+    const { log, book, targets } = this.tools
+    const session = log.find(this.token)
+    const number = session === null ? null : book.numberOf(session)
     if (number === null) return
 
     this.token = null
     this.connection = number
-    this.show(this.targets.world(this.book.find(number)?.row.world ?? null))
+    this.show(targets.world(book.find(number)?.row.world ?? null))
     this.aim()
     this.greet()
   }
@@ -291,13 +267,16 @@ export class InspectorVisit {
    * Narrows everything down to the picked connection
    */
   private aim(): void {
-    const entry = this.book.find(this.connection)
+    const { book, worlds, packets } = this.tools
+    const entry = book.find(this.connection)
     if (entry !== null) this.session = entry.session
 
-    const { session, probe } = this
+    const { session } = this
     this.listen(session === null ? (entry?.row.id ?? null) : null)
-    probe?.pick(session === null ? null : probe.keyOf(session))
-    for (const server of this.servers.values()) server.pick(session)
+    if (this.world !== null) this.world = worlds.swap(this.world, session)
+    for (const [server, lens] of this.servers) {
+      this.servers.set(server, packets.swap(lens, session))
+    }
   }
 
   /**
@@ -307,31 +286,10 @@ export class InspectorVisit {
   private listen(id: number | null): void {
     if (id === this.tapped) return
 
-    if (this.tapped !== null) this.book.untap(this.tapped)
+    const { book } = this.tools
+    if (this.tapped !== null) book.untap(this.tapped)
     this.tapped = id
-    if (id !== null) this.book.tap(id)
-  }
-
-  /**
-   * Numbers of the world on show, or null
-   */
-  private view(): InspectedView | null {
-    const { probe, world, book } = this
-    if (probe === null || world === null) return null
-
-    const numbers = new Map<number | null, number | null>()
-    for (const session of world.internals.viewers.keys()) {
-      numbers.set(probe.keyOf(session), book.numberOf(session))
-    }
-
-    const { players, ...rest } = probe.stats()
-    return {
-      ...rest,
-      players: players.map((player: ProbedPlayer): InspectedPlayer => ({
-        ...player,
-        connection: numbers.get(player.key) ?? null,
-      })),
-    }
+    if (id !== null) book.tap(id)
   }
 
   /**
@@ -339,11 +297,11 @@ export class InspectorVisit {
    * @param world the world, or null
    */
   private show(world: SyncWorld | null): boolean {
-    if (world === this.world) return false
+    if (world === (this.world?.target ?? null)) return false
 
-    this.probe?.end()
-    this.world = world
-    this.probe = world?.probe(this.namer) ?? null
+    const { worlds } = this.tools
+    if (this.world !== null) worlds.give(this.world)
+    this.world = world === null ? null : worlds.take(world, this.session)
     return true
   }
 
@@ -351,35 +309,15 @@ export class InspectorVisit {
    * Tells the page what there is
    */
   private greet(): void {
+    const { targets } = this.tools
     this.send({
       type: 'hello',
-      worlds: this.targets.names,
-      world: this.targets.nameOf(this.world),
+      worlds: targets.names,
+      world: targets.nameOf(this.world?.target ?? null),
       connection: this.connection,
       hasPackets: this.servers.size > 0,
-      kinds: this.probe?.kinds ?? [],
-      mapped: this.probe?.isMapped ?? false,
+      kinds: this.world?.kinds ?? [],
+      mapped: this.world?.isMapped ?? false,
     })
-  }
-
-  /**
-   * How every world is doing
-   */
-  private worlds(): InspectedWorld[] {
-    return [...this.pulses].flatMap(
-      ([name, pulse]: [string, WorldPulse]): InspectedWorld[] => {
-        const world = this.targets.world(name)
-        if (world === null) return []
-
-        return [
-          {
-            name,
-            players: world.watching,
-            entities: world.size,
-            ...pulse.take(),
-          },
-        ]
-      },
-    )
   }
 }

@@ -9,6 +9,7 @@ import {
 } from 'vue'
 
 import { TickBars } from '../../utils/bars/index.ts'
+import { Repaint } from '../../utils/repaint/index.ts'
 
 /**
  * A number and how it got there
@@ -77,10 +78,12 @@ const shown = computed<number>(() =>
 )
 
 let bars: TickBars | null = null
+let repaint: Repaint | null = null
 
 const draw = (): void => {
   if (bars === null) return
 
+  bars.measure()
   room.value = bars.room
   bars.draw(props.values, Math.max(1e-6, top.value), hovered.value)
 }
@@ -90,23 +93,15 @@ const point = (event: PointerEvent): void => {
   hovered.value = place < props.values.length ? place : null
 }
 
-const sizes = new ResizeObserver(draw)
-const theme = new MutationObserver(draw)
-const scheme = matchMedia('(prefers-color-scheme: dark)')
-
 onMounted((): void => {
   if (canvas.value === null) return
 
   bars = new TickBars(canvas.value)
-  sizes.observe(canvas.value)
-  theme.observe(document.documentElement, { attributeFilter: ['style'] })
-  scheme.addEventListener('change', draw)
+  repaint = new Repaint(canvas.value, draw)
 })
 
 onBeforeUnmount((): void => {
-  sizes.disconnect()
-  theme.disconnect()
-  scheme.removeEventListener('change', draw)
+  repaint?.end()
 })
 
 watch([(): readonly number[] => props.values, hovered], draw)

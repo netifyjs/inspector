@@ -54,6 +54,11 @@ export class MapMotion {
   private since: number
 
   /**
+   * Whether that one changed any position
+   */
+  private hasMoved: boolean
+
+  /**
    * Starts with nothing
    */
   public constructor() {
@@ -61,6 +66,15 @@ export class MapMotion {
     this.still = matchMedia('(prefers-reduced-motion: reduce)')
     this.updates = 0
     this.since = 0
+    this.hasMoved = false
+  }
+
+  /**
+   * Whether anything is still on its way
+   * @param now current time in ms
+   */
+  public isMoving(now: number): boolean {
+    return this.hasMoved && this.progress(now) < 1
   }
 
   /**
@@ -81,16 +95,32 @@ export class MapMotion {
   public add(places: readonly number[], now: number): void {
     this.updates += 1
     this.since = now
+    this.hasMoved = false
 
     for (let index = 0; index < places.length; index += 4) {
-      const [id = 0, kind = 0, x = 0, y = 0] = places.slice(index, index + 4)
-      const known = this.tracks.get(id)
-      const track = known ?? { kind, points: [x, y], update: 0 }
-      if (known === undefined) this.tracks.set(id, track)
+      const id = places[index]
+      const x = places[index + 2]
+      const y = places[index + 3]
+      if (id === undefined || x == null || y == null) continue
 
-      track.update = this.updates
-      track.points.push(x, y)
-      if (track.points.length > MapMotion.kept * 2) track.points.splice(0, 2)
+      const known = this.tracks.get(id)
+      if (known === undefined) {
+        const kind = places[index + 1] ?? 0
+        this.tracks.set(id, {
+          kind,
+          points: [x, y, x, y],
+          update: this.updates,
+        })
+
+        continue
+      }
+
+      const { points } = known
+      if (points.at(-2) !== x || points.at(-1) !== y) this.hasMoved = true
+
+      known.update = this.updates
+      points.push(x, y)
+      if (points.length > MapMotion.kept * 2) points.splice(0, 2)
     }
 
     for (const [id, track] of this.tracks) {

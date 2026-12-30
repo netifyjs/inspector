@@ -41,3 +41,18 @@ export type Problem = {
    */
   readonly connection: PlacedConnection | null
 }
+
+/**
+ * A problem that stopped
+ */
+export type PassedProblem = {
+  /**
+   * What it was
+   */
+  readonly problem: Problem
+
+  /**
+   * When it was last seen
+   */
+  readonly at: number
+}

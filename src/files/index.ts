@@ -2,6 +2,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { extname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { PageReply } from '../reply/index.ts'
+
 /**
  * A file the page loads
  */
@@ -34,12 +36,6 @@ export class PageFiles {
     ['.js', 'text/javascript; charset=utf-8'],
     ['.woff2', 'font/woff2'],
   ])
-
-  /**
-   * What the page may load
-   */
-  private static readonly policy: string =
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
   /**
    * Files by path
@@ -84,16 +80,8 @@ export class PageFiles {
    */
   public respond(path: string): Response {
     const file = this.files.get(path === '/' ? '/index.html' : path)
-    if (file === undefined) return new Response('Not found', { status: 404 })
-
-    return new Response(file.content, {
-      headers: {
-        'content-type': file.type,
-        'content-security-policy': PageFiles.policy,
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-        'x-content-type-options': 'nosniff',
-      },
-    })
+    return file === undefined
+      ? PageReply.missing()
+      : PageReply.file(file.content, file.type)
   }
 }

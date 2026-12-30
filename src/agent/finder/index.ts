@@ -44,6 +44,7 @@ export class TargetFinder {
    */
   public start(): void {
     const { agent } = this.line
+    agent.start()
 
     this.watch('world', (world: unknown): void => {
       if (TargetFinder.isProbed(world)) this.show(world as SyncWorld)

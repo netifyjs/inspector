@@ -53,9 +53,13 @@ export class Page {
     url: string,
     headers: Readonly<Record<string, string>> = {},
   ): Page {
-    const { host, origin } = new URL(url)
+    const { origin } = new URL(url)
+    const address = new URL('/live', url.replace(/^http/, 'ws'))
     return new Page(
-      new WebSocket(`ws://${host}/live`, { headers: { origin, ...headers } }),
+      new WebSocket(address, {
+        headers: { origin, ...headers },
+        tls: { rejectUnauthorized: false },
+      }),
     )
   }
 

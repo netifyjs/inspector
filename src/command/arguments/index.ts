@@ -1,6 +1,22 @@
 import { parseArgs } from 'node:util'
 
 import { InspectorAccess } from '../../access/index.ts'
+import { TokenKeys } from '../../keys/index.ts'
+
+/**
+ * Files with a certificate and its key
+ */
+export type CertificateFiles = {
+  /**
+   * Where the certificate is
+   */
+  readonly cert: string
+
+  /**
+   * Where its key is
+   */
+  readonly key: string
+}
 
 /**
  * Where the page goes
@@ -25,6 +41,11 @@ export type PageOptions = {
    * Port where other machines join, or null
    */
   readonly agents: number | null
+
+  /**
+   * Files to serve it over HTTPS with, or null
+   */
+  readonly tls: CertificateFiles | null
 }
 
 /**
@@ -42,7 +63,7 @@ export type JoinOptions = {
   readonly port: number
 
   /**
-   * Its token
+   * What it lets processes in with
    */
   readonly secret: string
 }
@@ -88,6 +109,11 @@ export type CommandOptions = {
  */
 export class CommandArguments {
   /**
+   * Environment variable the token may be in
+   */
+  public static readonly variable: string = 'NETIFY_INSPECTOR_TOKEN'
+
+  /**
    * What --help prints
    */
   public static readonly help: string = `Usage: netify-inspector [options] <file> [arguments]
@@ -97,6 +123,9 @@ Starts your server with a page that shows what it does.
   -p, --port <port>       Port for the page, 7100 by default
       --host <hostname>   Interface for the page, 127.0.0.1 by default
       --token <token>     What visitors have to know, needed for other machines
+                          (NETIFY_INSPECTOR_TOKEN works too)
+      --cert <file>       Certificate to serve the page over HTTPS
+      --key <file>        Key of the certificate
       --agents <port>     Port where servers on other machines join
       --join <host:port>  Join an inspector on another machine
   -w, --watch             Restart the server after a change
@@ -110,6 +139,8 @@ Starts your server with a page that shows what it does.
     port: { type: 'string', short: 'p', default: '7100' },
     host: { type: 'string', default: '127.0.0.1' },
     token: { type: 'string' },
+    cert: { type: 'string' },
+    key: { type: 'string' },
     agents: { type: 'string' },
     join: { type: 'string' },
     watch: { type: 'boolean', short: 'w', default: false },
@@ -127,14 +158,19 @@ Starts your server with a page that shows what it does.
   /**
    * Options from the command line, or null for the help
    * @param words what was typed after the command
+   * @param environment variables of the command
    */
-  public static read(words: readonly string[]): CommandOptions | null {
+  public static read(
+    words: readonly string[],
+    environment: Readonly<Record<string, string | undefined>> = {},
+  ): CommandOptions | null {
     const { flags: options } = CommandArguments
     const place = CommandArguments.placeOf(words)
     const { values } = parseArgs({ args: words.slice(0, place), options })
     if (values.help) return null
 
-    const { host: hostname, token = null, runtime = null, watch } = values
+    const { host: hostname, runtime = null, watch } = values
+    const token = values.token ?? environment[CommandArguments.variable] ?? null
     const port = CommandArguments.port(values.port)
     const agents =
       values.agents === undefined ? null : CommandArguments.port(values.agents)
@@ -155,7 +191,13 @@ Starts your server with a page that shows what it does.
       rest: words.slice(place + 1),
       runtime,
       watch,
-      page: { port, hostname, token, agents },
+      page: {
+        port,
+        hostname,
+        token,
+        agents,
+        tls: CommandArguments.tls(values.cert, values.key),
+      },
       join: CommandArguments.join(values.join ?? null, token ?? ''),
     }
   }
@@ -174,21 +216,39 @@ Starts your server with a page that shows what it does.
   }
 
   /**
+   * Files to serve the page over HTTPS with, or null
+   * @param cert where the certificate is
+   * @param key where its key is
+   */
+  private static tls(
+    cert: string | undefined,
+    key: string | undefined,
+  ): CertificateFiles | null {
+    if (cert === undefined && key === undefined) return null
+    if (cert === undefined) throw new Error('Certificate is missing')
+    if (key === undefined) throw new Error('Key is missing')
+
+    return { cert, key }
+  }
+
+  /**
    * Reads where another inspector is, or null
    * @param text what was typed, or null
-   * @param secret its token
+   * @param token its token
    */
-  private static join(text: string | null, secret: string): JoinOptions | null {
+  private static join(text: string | null, token: string): JoinOptions | null {
     if (text === null) return null
     if (!URL.canParse(`tcp://${text}`)) throw new Error('Address is invalid')
 
     const { hostname, port } = new URL(`tcp://${text}`)
-    if (hostname === '' || port === '') throw new Error('Address is invalid')
+    if (hostname === '' || port === '' || port === '0') {
+      throw new Error('Address is invalid')
+    }
 
     return {
       hostname: hostname.replace(/^\[|\]$/g, ''),
       port: CommandArguments.port(port),
-      secret,
+      secret: TokenKeys.agents(token),
     }
   }
 

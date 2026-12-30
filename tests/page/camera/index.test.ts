@@ -4,7 +4,9 @@ import { MapCamera } from '../../../page/src/utils/camera/index.ts'
 
 test('fits the world and keeps the point it zooms on still', () => {
   const camera = new MapCamera()
-  camera.fit([1, 1, 0, 0, 2, 1, 200, 100], 480, 480)
+  const lost = JSON.parse('[3, 1, null, null]') as number[]
+  camera.fit(lost, 480, 480)
+  camera.fit([1, 1, 0, 0, 2, 1, 200, 100, ...lost], 480, 480)
   expect([camera.across(0, 480), camera.across(200, 480)]).toEqual([40, 440])
   expect(camera.ruler(120)).toBe(50)
 

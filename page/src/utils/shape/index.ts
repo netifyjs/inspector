@@ -53,18 +53,17 @@ export class MapShape {
     radius: number,
   ): void {
     const corners = MapShape.corners[index % MapShape.corners.length] ?? []
-    if (corners.length === 0) {
+    const last = corners.at(-1)
+    if (last === undefined) {
       path.moveTo(x + radius, y)
       path.arc(x, y, radius, 0, Math.PI * 2)
       return
     }
 
-    for (const [place, [across, down]] of corners.entries()) {
-      if (place === 0) path.moveTo(x + across * radius, y + down * radius)
-      else path.lineTo(x + across * radius, y + down * radius)
+    path.moveTo(x + last[0] * radius, y + last[1] * radius)
+    for (const [across, down] of corners) {
+      path.lineTo(x + across * radius, y + down * radius)
     }
-
-    path.closePath()
   }
 
   /**

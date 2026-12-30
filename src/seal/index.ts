@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { ConnectionOptions, TlsOptions } from 'node:tls'
+import type { ConnectionOptions, TLSSocket, TlsOptions } from 'node:tls'
 
 /**
  * Encrypts what processes and the inspector say with a secret both know
@@ -15,6 +15,11 @@ export class Seal {
    * TLS version that Bun and Node both speak without certificates
    */
   private static readonly version = 'TLSv1.2'
+
+  /**
+   * What a process calls itself
+   */
+  private static readonly identity: string = 'netify 2'
 
   /**
    * Milliseconds a stranger has to prove they know the secret
@@ -35,14 +40,20 @@ export class Seal {
 
   /**
    * Settings for the inspector's end
+   * @param mismatch called about a process of another version
    */
-  public get listener(): TlsOptions {
+  public listener(mismatch: () => void): TlsOptions {
     return {
       ciphers: Seal.cipher,
       minVersion: Seal.version,
       maxVersion: Seal.version,
       handshakeTimeout: Seal.patience,
-      pskCallback: (): Buffer => this.key,
+      pskCallback: (_socket: TLSSocket, identity: string): Buffer | null => {
+        if (identity === Seal.identity) return this.key
+
+        mismatch()
+        return null
+      },
     }
   }
 
@@ -57,7 +68,7 @@ export class Seal {
       checkServerIdentity: (): undefined => undefined,
       pskCallback: (): { psk: Buffer; identity: string } => ({
         psk: this.key,
-        identity: 'netify',
+        identity: Seal.identity,
       }),
     }
   }
