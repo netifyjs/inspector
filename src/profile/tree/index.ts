@@ -45,7 +45,7 @@ export class ProfileTree {
   private static readonly most: number = 100
 
   /**
-   * Smallest share of the busy time worth showing
+   * Smallest share of the busy time it shows
    */
   private static readonly least: number = 0.002
 

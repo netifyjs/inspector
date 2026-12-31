@@ -13,7 +13,7 @@ import type { Problem } from '../../../types/problem/index.ts'
 import { Amount } from '../../amount/index.ts'
 
 /**
- * Looks for things worth fixing between processes
+ * Looks for things to fix between processes
  * @class
  */
 export class ScalingProblems {

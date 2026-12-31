@@ -45,7 +45,7 @@ type Block = {
 }
 
 /**
- * Narrowest block that's worth drawing
+ * Narrowest block it draws
  */
 const LEAST = 0.002
 

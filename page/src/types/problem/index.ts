@@ -3,7 +3,7 @@ import type { PageName } from '../page/index.ts'
 import type { Place } from '../place/index.ts'
 
 /**
- * Something worth looking at
+ * Something to look at
  */
 export type Problem = {
   /**

@@ -11,7 +11,7 @@ import { Fleet } from '../fleet/index.ts'
 import { ScalingProblems } from './scaling/index.ts'
 
 /**
- * Looks for things worth fixing
+ * Looks for things to fix
  * @class
  */
 export class ProblemFinder {
